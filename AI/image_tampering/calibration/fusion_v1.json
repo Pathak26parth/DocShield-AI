@@ -1,0 +1,9 @@
+{
+  "version": "fusion_v1",
+  "calibration_status": "uncalibrated",
+  "dataset_kind": "synthetic_only",
+  "disabled_model_artifact": "../fusion/models/fusion_v1.json",
+  "reason": "The existing learned fusion model was trained on six synthetic source documents and selected on two synthetic validation source documents. No real validation or test corpus is available, so its probability and operating threshold are not used.",
+  "decision_thresholds": {},
+  "fusion_weights": {}
+}

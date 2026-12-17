@@ -41,7 +41,7 @@ from image_tampering.fusion.learning_config import (
 
 DEFAULT_DATA_DIR = Path("/tmp/docshield-tampering-benchmark")
 DEFAULT_PREDICTIONS = Path("/tmp/docshield-fusion-training/sample_scores.json")
-DEFAULT_OUTPUT = AI_DIR / "image_tampering" / "fusion" / "models" / FUSION_MODEL_FILENAME
+DEFAULT_OUTPUT = AI_DIR / "image_tampering" / "calibration" / FUSION_MODEL_FILENAME
 
 
 def _rows(path: Path) -> list[dict[str, str]]:
@@ -137,13 +137,19 @@ def _export_gradient_boosting(estimator) -> dict[str, Any]:
     }
 
 
-def train(data_dir: Path, predictions_path: Path, output_path: Path) -> dict[str, Any]:
+def train(data_dir: Path, predictions_path: Path, output_path: Path, dataset_kind: str = "auto") -> dict[str, Any]:
     rows = _rows(data_dir / "labels.csv")
     predictions = json.loads(predictions_path.read_text(encoding="utf-8"))
     train_rows = [row for row in rows if row["split"] == "train" and row["file"] in predictions]
     validation_rows = [row for row in rows if row["split"] == "val" and row["file"] in predictions]
     if not train_rows or not validation_rows:
         raise ValueError("Training and validation feature rows are required.")
+
+    observed_kinds = {str(row.get("dataset_kind") or "unknown").strip().lower() for row in train_rows + validation_rows}
+    if dataset_kind == "auto":
+        dataset_kind = next(iter(observed_kinds)) if len(observed_kinds) == 1 else "mixed"
+    if dataset_kind == "real" and "synthetic" in observed_kinds:
+        raise ValueError("A dataset containing synthetic rows cannot be declared real.")
 
     feature_names = list(train_rows[0].get("_feature_names", []))
     if not feature_names:
@@ -186,6 +192,8 @@ def train(data_dir: Path, predictions_path: Path, output_path: Path) -> dict[str
         base_model = _export_gradient_boosting(selected_estimator)
     model = {
         "version": FUSION_MODEL_VERSION,
+        "calibration_status": "calibrated" if dataset_kind == "real" else "uncalibrated",
+        "dataset_kind": dataset_kind,
         "selected_estimator": selected_name,
         "feature_names": feature_names,
         "base_model": base_model,
@@ -211,10 +219,13 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--predictions", type=Path, default=DEFAULT_PREDICTIONS)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--dataset-kind", choices=("auto", "real", "synthetic", "mixed", "unknown"), default="auto")
     args = parser.parse_args()
-    model = train(args.data_dir, args.predictions, args.output)
+    model = train(args.data_dir, args.predictions, args.output, args.dataset_kind)
     print(json.dumps({
         "version": model["version"],
+        "calibration_status": model["calibration_status"],
+        "dataset_kind": model["dataset_kind"],
         "selected_estimator": model["selected_estimator"],
         "validation": model["validation"],
         "operating_threshold": model["operating_threshold"],

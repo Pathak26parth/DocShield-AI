@@ -147,9 +147,12 @@ def _load_detector_thresholds(path: Path) -> tuple[dict[str, Any] | None, str]:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None, "unavailable"
-    if payload.get("status") != "calibrated" or not isinstance(payload.get("detectors"), dict):
+    if not isinstance(payload.get("detectors"), dict):
         return None, "unavailable"
-    return payload, str(payload.get("version") or "unknown")
+    version = str(payload.get("version") or "unknown")
+    if payload.get("status") != "calibrated":
+        return None, f"{version}:{payload.get('status', 'uncalibrated')}"
+    return payload, version
 
 
 def _threshold_for(calibration: dict[str, Any] | None, detector: str, input_class: str) -> float | None:

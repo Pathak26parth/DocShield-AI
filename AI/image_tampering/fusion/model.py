@@ -14,8 +14,9 @@ from image_tampering.fusion.learning_config import (
     FUSION_LOGIT_CLAMP,
 )
 from image_tampering.fusion.model_features import FEATURE_NAMES, DETECTOR_FEATURE_KEYS
+from image_tampering.calibration.loader import load_detector_calibration
 
-MODEL_PATH = Path(__file__).resolve().parent / "models" / FUSION_MODEL_FILENAME
+MODEL_PATH = Path(__file__).resolve().parents[1] / "calibration" / FUSION_MODEL_FILENAME
 
 
 @lru_cache(maxsize=1)
@@ -23,6 +24,8 @@ def load_fusion_model() -> dict[str, Any] | None:
     """Read the small JSON artifact once per process; sklearn is not required."""
     try:
         model = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
+        if model.get("calibration_status") != "calibrated" or model.get("dataset_kind") not in {"real", "mixed"}:
+            return None
         if model.get("feature_names") != list(FEATURE_NAMES):
             return None
         return model
@@ -97,4 +100,5 @@ def predict_fusion_model(features: dict[str, float]) -> dict[str, Any] | None:
 
 def warm_fusion_model() -> bool:
     """Load the model at FastAPI startup and report whether an artifact exists."""
+    load_detector_calibration()
     return load_fusion_model() is not None

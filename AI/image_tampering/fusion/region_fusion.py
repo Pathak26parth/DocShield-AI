@@ -20,6 +20,7 @@ from image_tampering.fusion.config import (
     SINGLE_REGION_STRONG_SIGNAL_KEYS,
 )
 from image_tampering.fusion.normalizer import normalize_score, SCORE_NORMALIZATION_CAPS
+from image_tampering.calibration.loader import informational_only_detectors
 
 
 # ── IoU helper ────────────────────────────────────────────────────────────────
@@ -117,12 +118,17 @@ def build_fused_regions(
     attributing which raw detector regions contributed to each one.
     """
     fused: list[FusedRegion] = []
+    info_only = informational_only_detectors()
+    scoring_regions_map = {
+        key: regions for key, regions in raw_signal_regions_map.items()
+        if key not in info_only
+    }
 
     for idx, loc in enumerate(localised_regions):
         region_id = f"R{idx + 1:03d}"
 
         # Attribute detector signals via IoU
-        attribution = attribute_signals_to_region(loc, raw_signal_regions_map, iou_threshold)
+        attribution = attribute_signals_to_region(loc, scoring_regions_map, iou_threshold)
 
         # Normalise per-signal scores to 0-100
         signal_scores: dict[str, int] = {}

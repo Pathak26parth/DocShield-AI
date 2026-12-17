@@ -1,0 +1,18 @@
+{
+  "version": "detectors_v1",
+  "status": "provisional_synthetic_ablation",
+  "dataset_kind": "synthetic",
+  "detectors": {
+    "content_alteration": {
+      "role": "informational_only",
+      "reason": "In the source-grouped synthetic smoke validation slice, this detector fired on a clean portrait fixture and on none of the generated tampered variants. It is excluded from fusion pending real-document validation.",
+      "input_classes": {}
+    }
+  },
+  "decision_thresholds": {},
+  "fusion_weights": {},
+  "limitations": [
+    "No AI/tests/genuine or AI/tests/tampered real-data directories were present.",
+    "This provisional ablation is based on synthetic fixtures and is not real-world detector calibration."
+  ]
+}

@@ -10,6 +10,7 @@ from image_tampering.fusion.learning_config import (
     FUSION_FEATURE_SEMANTIC_COUNT_CAP,
     FUSION_FEATURE_LOG_DIM_NORMALIZER,
 )
+from image_tampering.calibration.loader import informational_only_detectors
 
 DETECTOR_FEATURE_KEYS = (
     "ela", "noise", "copy_move", "metadata", "stamp", "splicing",
@@ -46,11 +47,13 @@ def extract_feature_vector(
     """Return a fixed-name numeric vector from forensic evidence and context."""
     out: dict[str, float] = {}
     raw_region_scores: list[float] = []
+    info_only = informational_only_detectors()
     for key in DETECTOR_FEATURE_KEYS:
         signal = _field(signals, key)
-        available = bool(_field(signal, "available", False))
+        informational = key in info_only
+        available = bool(_field(signal, "available", False)) and not informational
         score = _field(signal, "score") if available else None
-        regions = _field(signal, "regions", []) or []
+        regions = (_field(signal, "regions", []) or []) if not informational else []
         region_scores = [float(_field(region, "score", 0.0) or 0.0) for region in regions]
         raw_region_scores.extend(region_scores)
         out[f"{key}_score"] = float(score or 0.0)

@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, Optional
 from image_tampering.schemas.forensic import ForensicSignal
 from image_tampering.fusion.config import SCORE_NORMALIZATION_CAPS
+from image_tampering.calibration.loader import informational_only_detectors
 
 
 # ── Severity labels from normalised score ────────────────────────────────────
@@ -58,6 +59,19 @@ def normalize_signal(signal: Optional[ForensicSignal], detector_key: str) -> dic
             "normalized_score": None,
             "severity": None,
             "error": "Detector unavailable",
+        }
+
+    if detector_key in informational_only_detectors():
+        return {
+            "available": True,
+            "normalized_score": None,
+            "severity": "INFORMATIONAL",
+            "regions_count": len(signal.regions),
+            "evidence_items": len(signal.evidence),
+            "confidence": signal.confidence,
+            "heatmap_path": signal.heatmap_path,
+            "map_path": signal.map_path,
+            "informational_only": True,
         }
 
     cap = SCORE_NORMALIZATION_CAPS.get(detector_key, 1.0)
