@@ -2,6 +2,7 @@ from image_tampering.calibration.loader import (
     informational_only_detectors,
     load_detector_calibration,
 )
+from image_tampering.calibration.outcomes import classify_tampering_outcome
 from image_tampering.fusion.model import load_fusion_model
 from image_tampering.fusion.model_features import extract_feature_vector
 from image_tampering.fusion.normalizer import normalize_signal
@@ -45,3 +46,10 @@ def test_information_only_detector_is_removed_from_learned_features():
     features = extract_feature_vector(signals, [], 800, 600, "PNG", 1.0)
     assert features["content_alteration_score"] == 0
     assert features["content_alteration_region_count"] == 0
+
+
+def test_uncalibrated_pipeline_never_calls_high_hand_rule_tampered():
+    assert classify_tampering_outcome({"risk_level": "CRITICAL"}, "RELIABLE")[0] == "SUSPICIOUS"
+    assert classify_tampering_outcome({"risk_level": "LOW"}, "RELIABLE")[0] == "GENUINE"
+    assert classify_tampering_outcome({"risk_level": "HIGH"}, "UNRELIABLE")[0] == "INCONCLUSIVE"
+    assert classify_tampering_outcome({"risk_level": "LOW"}, "RELIABLE", 1)[0] == "SUSPICIOUS"

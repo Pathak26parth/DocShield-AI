@@ -173,7 +173,10 @@ def _attr(obj: Any, key: str, default: Any = None) -> Any:
 
 
 def _legacy_outcome(result: Any) -> str:
-    """Expose the pre-calibration behavior for baseline comparison only."""
+    """Use explicit outcomes and retain a fallback for older pipeline results."""
+    explicit = str(_attr(result, "outcome", "")).upper()
+    if explicit in {"GENUINE", "SUSPICIOUS", "TAMPERED", "INCONCLUSIVE"}:
+        return explicit
     if str(_attr(result, "forensic_status", "RELIABLE")).upper() == "UNRELIABLE":
         return "INCONCLUSIVE"
     risk = str(_attr(_attr(result, "fusion"), "risk_level", "LOW")).upper()
@@ -244,6 +247,7 @@ def _evaluate(sample: Sample, calibration: dict[str, Any] | None, output_dir: Pa
             "fusion_score": int(score),
             "risk_level": _attr(_attr(result, "fusion"), "risk_level", "LOW"),
             "outcome": _legacy_outcome(result),
+            "outcome_source": _attr(result, "outcome_source", "legacy_fusion_mapping"),
             "model_probability": _attr(evidence, "model_probability"),
             "top_contributing_signals_json": json.dumps(_attr(evidence, "top_contributing_signals", []) or [], separators=(",", ":")),
             "pdf_forensics_json": json.dumps(_attr(result, "pdf_forensics", []) or [], separators=(",", ":")),
@@ -498,7 +502,6 @@ def evaluate(
         for completed, future in enumerate(as_completed(futures), 1):
             sample = futures[future]
             row = future.result()
-            row["outcome_source"] = "legacy_fusion_mapping"
             rows.append(row)
             if completed == 1 or completed % 25 == 0 or completed == len(samples):
                 print(f"[{completed}/{len(samples)}] completed ({sample.label}/{sample.path.name})", flush=True)

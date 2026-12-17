@@ -10,6 +10,7 @@ import { pythonBridgeService } from './pythonBridge.service.js';
 import { aiClient } from '../ai/aiClient.js';
 import { env } from '../../config/env.js';
 import { buildSemanticTamperEvidence } from './semanticTampering.js';
+import { resolveTamperingOutcome } from './tamperingOutcome.js';
 import { AUDIT_ACTIONS, TAMPERING_CATEGORIES } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
 import logger from '../../utils/logger.js';
@@ -130,7 +131,18 @@ export class TamperingDetectorService {
         : 'LOW';
     const riskRank = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
     const riskLevel = (riskRank[semanticRiskLevel] || 0) > (riskRank[baseRiskLevel] || 0) ? semanticRiskLevel : baseRiskLevel;
-    const hasTamperingDetected = forensicResult.tampered ?? (overallTamperingScore >= 0.50 || ['HIGH', 'CRITICAL'].includes(riskLevel));
+    const tamperingDecision = resolveTamperingOutcome({
+      status: 'COMPLETED',
+      outcome: forensicResult.outcome || forensicResult.tampering_outcome,
+      outcome_source: forensicResult.outcome_source,
+      has_tampering_detected: forensicResult.tampered,
+      semantic_tamper_signals: semanticTamperSignals,
+      analysis_metadata: {
+        forensicStatus: forensicResult.forensic_status || 'RELIABLE',
+        riskLevel,
+      },
+    });
+    const hasTamperingDetected = ['SUSPICIOUS', 'TAMPERED'].includes(tamperingDecision.outcome);
 
     // 4. Transform regions & signal evidence to database indicators
     const indicators = [];
@@ -240,6 +252,8 @@ export class TamperingDetectorService {
       forensicReliability: forensicResult.forensic_reliability ?? null,
       recaptureLikelihood: forensicResult.recapture_likelihood ?? null,
       forensicStatus: forensicResult.forensic_status || 'RELIABLE',
+      tamperingOutcome: tamperingDecision.outcome,
+      outcomeSource: tamperingDecision.source,
       modelProbability: forensicResult.fusion?.evidence?.model_probability ?? null,
       fusionModelVersion: forensicResult.fusion?.evidence?.model_version ?? null,
       fusionOperatingThreshold: forensicResult.fusion?.evidence?.operating_threshold ?? null,
@@ -300,14 +314,32 @@ export class TamperingDetectorService {
       userAgent: reqMeta.userAgent,
     });
 
-    return tamperingRepository.findAnalysisById(analysis.id, organizationId);
+    const persistedAnalysis = await tamperingRepository.findAnalysisById(analysis.id, organizationId);
+    return {
+      ...persistedAnalysis,
+      outcome: tamperingDecision.outcome,
+      outcome_source: tamperingDecision.source,
+    };
   }
 
   /**
    * Run standalone direct tampering analysis on uploaded file buffer.
    */
   async analyzeDirect(fileBuffer, originalFilename, options = {}) {
-    return this._analyzeBuffer(fileBuffer, originalFilename, options);
+    const result = await this._analyzeBuffer(fileBuffer, originalFilename, options);
+    const tamperingDecision = resolveTamperingOutcome({
+      ...result,
+      status: 'COMPLETED',
+      analysis_metadata: {
+        forensicStatus: result.forensic_status || result.forensicStatus || 'RELIABLE',
+        semanticTamperSignals: result.semantic_tamper_signals || result.semanticTamperSignals || [],
+      },
+    });
+    return {
+      ...result,
+      outcome: tamperingDecision.outcome,
+      outcome_source: tamperingDecision.source,
+    };
   }
 
   /**

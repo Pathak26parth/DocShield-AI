@@ -69,6 +69,7 @@ from image_tampering.forensic.config import (
     HEATMAP_OUTLINE_WIDTH,
     HEATMAP_PNG_COMPRESSION,
 )
+from image_tampering.calibration.outcomes import classify_tampering_outcome
 
 
 def _native_tiles(image: np.ndarray):
@@ -529,6 +530,7 @@ def _run_forensic_pipeline_pdf(
     doc_signals.forensic_reliability = forensic_reliability
     doc_signals.semantic_signal_count = semantic_signal_count
     doc_signals.semantic_high_signal_count = semantic_high_signal_count
+    outcome, outcome_source = classify_tampering_outcome(doc_fusion, forensic_status, semantic_signal_count)
 
     return ForensicResult(
         image=ImageInfo(
@@ -557,6 +559,8 @@ def _run_forensic_pipeline_pdf(
         forensic_reliability=forensic_reliability,
         recapture_likelihood=recapture_likelihood,
         forensic_status=forensic_status,
+        outcome=outcome,
+        outcome_source=outcome_source,
         pdf_forensics=pdf_findings,
         heatmap_overlay_base64=_heatmap_overlay_base64(best_page["orig_rgb"], best_page["regions"], best_page["page_num"]),
     )
@@ -783,6 +787,7 @@ def run_forensic_pipeline(
         cv2.imwrite(os.path.join(debug_dir, "document_noise_residual.jpg"), noise_residual)
 
     forensic_status = "UNRELIABLE" if forensic_reliability < RELIABILITY_MIN and fusion_res.risk_level == "LOW" else "RELIABLE"
+    outcome, outcome_source = classify_tampering_outcome(fusion_res, forensic_status, semantic_signal_count)
 
     # Assemble and return results
     return ForensicResult(
@@ -812,6 +817,8 @@ def run_forensic_pipeline(
         forensic_reliability=forensic_reliability,
         recapture_likelihood=recapture_likelihood,
         forensic_status=forensic_status,
+        outcome=outcome,
+        outcome_source=outcome_source,
         heatmap_overlay_base64=_heatmap_overlay_base64(original_rgb, regions),
     )
 

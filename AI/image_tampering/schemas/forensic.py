@@ -130,5 +130,7 @@ class ForensicResult(BaseModel):
     forensic_status: str = "RELIABLE"
     semantic_tamper_signals: List[Dict[str, Any]] = []
     field_tamper_risk: List[Dict[str, Any]] = []
+    outcome: str = "INCONCLUSIVE"
+    outcome_source: str = "quality_fallback"
     heatmap_overlay_base64: Optional[str] = None
     pdf_forensics: List[Dict[str, Any]] = []

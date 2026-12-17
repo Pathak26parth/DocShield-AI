@@ -3,13 +3,14 @@ import { screeningRepository } from '../../repositories/screening.repository.js'
 import { documentVersionRepository } from '../../repositories/documentVersion.repository.js';
 import { documentRepository } from '../../repositories/document.repository.js';
 import { tamperingDetectorService } from '../tampering/tamperingDetector.service.js';
+import { classifyScreeningVerdict, resolveTamperingOutcome } from '../tampering/tamperingOutcome.js';
 import { faceVerificationService } from '../faceVerification/faceVerification.service.js';
 import { riskScoreService } from '../risk/riskScore.service.js';
 import { aiAnalysisService } from '../ai/aiAnalysis.service.js';
 import { documentValidationService } from '../validation/documentValidation.service.js';
 import { extractionRepository } from '../../repositories/extraction.repository.js';
 import { auditService } from '../audit.service.js';
-import { AUDIT_ACTIONS, SCREENING_VERDICTS, RISK_LEVELS } from '../../config/constants.js';
+import { AUDIT_ACTIONS, SCREENING_VERDICTS } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
 import crypto from 'crypto';
 
@@ -82,20 +83,31 @@ export class ScreeningService {
     const factorsToCreate = [];
 
     const hasWatchlistHit = validationResult?.checks?.watchlistCheck?.status === 'HIT_DETECTED';
-    const hasCriticalValidationFailure = validationResult && !validationResult.isValid;
+    const semanticSignals = tampering?.analysis_metadata?.semanticTamperSignals || [];
+    const semanticRules = new Set(semanticSignals.map((signal) => signal.code).filter(Boolean));
+    const validationFindings = validationResult?.findings || [];
+    const nonSemanticFindings = validationFindings.filter((finding) => !semanticRules.has(finding.rule));
+    const hasCriticalValidationFailure = Boolean(
+      validationResult && !validationResult.isValid
+        && (validationFindings.length === 0 || nonSemanticFindings.length > 0),
+    );
     const hasDocTypeMismatch = validationResult?.findings?.some(f => f.rule === 'DOCUMENT_TYPE_MISMATCH' || f.rule?.includes('MISSING_'));
-    const forensicStatus = tampering?.analysis_metadata?.forensicStatus || tampering?.analysisMetadata?.forensicStatus;
-    const forensicUnreliable = forensicStatus === 'UNRELIABLE';
+    const tamperingDecision = resolveTamperingOutcome(tampering);
+    const riskScore = Number(riskRecord.risk_score ?? riskRecord.riskScore ?? 0);
+    const riskBreakdown = riskRecord.score_breakdown || riskRecord.scoreBreakdown || {};
+    const tamperingPoints = Number(riskBreakdown.tamperingScore ?? riskBreakdown.tampering_score ?? 0);
+    const nonTamperingRiskScore = Math.max(0, riskScore - tamperingPoints);
+    verdict = classifyScreeningVerdict({
+      tamperingOutcome: tamperingDecision.outcome,
+      nonTamperingRiskScore,
+      hasWatchlistHit,
+      hasDocTypeMismatch,
+      hasCriticalValidationFailure,
+      faceStatus: faceVerification?.status,
+      riskScore,
+    });
 
-    if (
-      riskRecord.riskScore >= 50 ||
-      hasWatchlistHit ||
-      hasDocTypeMismatch ||
-      hasCriticalValidationFailure ||
-      (tampering && tampering.has_tampering_detected && tampering.overall_tampering_score >= 0.35) ||
-      (faceVerification && faceVerification.status === 'NO_MATCH')
-    ) {
-      verdict = SCREENING_VERDICTS.REJECTED;
+    if (verdict === SCREENING_VERDICTS.REJECTED) {
       recommendations.push('Refuse identity clearance: Critical security risk, document mismatch, format failure, or tampering detected.');
       recommendations.push('Immediate escalation to Border Fraud & Forensic Enforcement Unit.');
       if (hasWatchlistHit) {
@@ -104,19 +116,14 @@ export class ScreeningService {
       if (hasDocTypeMismatch) {
         recommendations.push('Document Type Mismatch: Submitted document does not conform to required category.');
       }
-    } else if (
-      riskRecord.riskScore >= 25 ||
-      (faceVerification && faceVerification.status === 'INCONCLUSIVE') ||
-      forensicUnreliable
-    ) {
-      verdict = SCREENING_VERDICTS.REVIEW_REQUIRED;
+    } else if (verdict === SCREENING_VERDICTS.REVIEW_REQUIRED) {
       recommendations.push('Manual screening review required by Border Control Officer.');
-      recommendations.push('Request secondary identity documentation or physical biometric re-enrollment.');
-      if (forensicUnreliable) {
-        recommendations.push('Forensic evidence is inconclusive because the image is low quality or recaptured.');
+      if (tamperingDecision.outcome === 'INCONCLUSIVE') {
+        recommendations.push('Tampering result is inconclusive: retake the document image or review it manually.');
+      } else {
+        recommendations.push('Request secondary identity documentation or physical biometric re-enrollment.');
       }
     } else {
-      verdict = SCREENING_VERDICTS.PASSED;
       recommendations.push('Document verified authentic within standard tolerance thresholds.');
       recommendations.push('Grant entry / identity clearance and proceed with onboarding workflow.');
     }
@@ -195,6 +202,8 @@ export class ScreeningService {
       metadata: {
         analyzedVersion: version.version_number,
         tamperingScore: tampering ? tampering.overall_tampering_score : 0,
+        tamperingOutcome: tamperingDecision.outcome,
+        tamperingOutcomeSource: tamperingDecision.source,
         faceStatus: faceVerification ? faceVerification.status : 'N/A',
         validationStatus: validationResult?.isValid ? 'PASSED' : 'FLAGGED',
         watchlistStatus: validationResult?.checks?.watchlistCheck?.status || 'CLEAR',
@@ -222,13 +231,13 @@ export class ScreeningService {
       action: AUDIT_ACTIONS.SCREENING_COMPLETED,
       resourceType: 'document_screening',
       resourceId: screening.id,
-      description: `Screening intelligence completed for "${doc.name}" v${version.version_number}: ${verdict} (Score: ${riskRecord.riskScore})`,
+      description: `Screening intelligence completed for "${doc.name}" v${version.version_number}: ${verdict} (Score: ${riskScore})`,
       metadata: {
         documentId: doc.id,
         versionId: version.id,
         verdict,
-        overallRiskScore: riskRecord.riskScore,
-        overallRiskLevel: riskRecord.riskLevel,
+        overallRiskScore: riskScore,
+        overallRiskLevel: riskRecord.risk_level ?? riskRecord.riskLevel ?? 'LOW',
         factorsCount: factorsToCreate.length,
       },
       ipAddress: reqMeta.ipAddress,

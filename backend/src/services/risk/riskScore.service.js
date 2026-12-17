@@ -7,6 +7,7 @@ import { extractionRepository } from '../../repositories/extraction.repository.j
 import { documentVersionRepository } from '../../repositories/documentVersion.repository.js';
 import { documentRepository } from '../../repositories/document.repository.js';
 import { documentValidationService } from '../validation/documentValidation.service.js';
+import { resolveTamperingOutcome } from '../tampering/tamperingOutcome.js';
 import { auditService } from '../audit.service.js';
 import { AUDIT_ACTIONS, RISK_LEVELS } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
@@ -38,6 +39,7 @@ export class RiskScoreService {
     const semanticSignals = tampering?.analysis_metadata?.semanticTamperSignals || [];
     const semanticRules = new Set(semanticSignals.map((signal) => signal.code).filter(Boolean));
     const isAlreadySemantic = (finding) => semanticRules.has(finding?.rule);
+    const tamperingOutcome = resolveTamperingOutcome(tampering).outcome;
 
     // 2. Run official standards & watchlist validation
     let validationResult = null;
@@ -66,13 +68,20 @@ export class RiskScoreService {
 
     // --- A. Tampering Signals (Module 3: 0 to 40 points) ---
     if (tampering) {
-      const tampScore = parseFloat(tampering.overall_tampering_score || 0);
-      breakdown.tamperingScore = Math.round(tampScore * 40);
+      if (tamperingOutcome === 'INCONCLUSIVE' || tamperingOutcome === 'GENUINE') {
+        breakdown.tamperingScore = 0;
+      } else {
+        const tampScore = parseFloat(tampering.overall_tampering_score || 0);
+        breakdown.tamperingScore = Math.round(tampScore * 40);
+      }
 
-      if (tampering.has_tampering_detected) {
+      if (tamperingOutcome === 'INCONCLUSIVE') {
+        explanationItems.push('Tampering forensics are inconclusive because image quality is insufficient; retake or manual review is required.');
+      } else if (tamperingOutcome === 'SUSPICIOUS' || tamperingOutcome === 'TAMPERED') {
         explanationItems.push(`Tampering forensics detected anomalies (score: ${tampering.overall_tampering_score}).`);
       }
-      if (tampering.indicators && tampering.indicators.some((i) => i.severity === 'CRITICAL')) {
+      if (tamperingOutcome !== 'INCONCLUSIVE' && tamperingOutcome !== 'GENUINE'
+        && tampering.indicators && tampering.indicators.some((i) => i.severity === 'CRITICAL')) {
         breakdown.tamperingScore = Math.max(breakdown.tamperingScore, 35);
         explanationItems.push('Critical forensic alteration detected in document structure.');
       }
