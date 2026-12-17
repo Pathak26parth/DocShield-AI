@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
+import copy
 import hashlib
 import json
 import math
@@ -33,6 +34,7 @@ REPO_DIR = AI_DIR.parent
 sys.path.insert(0, str(AI_DIR))
 
 from image_tampering.forensic.pipeline import run_forensic_pipeline_from_file
+from image_tampering.forensic.fusion import fuse_signals_full
 from image_tampering.forensic.quality import estimate_jpeg_quality
 from image_tampering.fusion.config import MODERATE_SIGNAL_THRESHOLD
 from image_tampering.tools.run_benchmark import DETECTOR_NAMES
@@ -45,6 +47,7 @@ DEFAULT_CALIBRATION = AI_DIR / "image_tampering" / "calibration" / "detectors_v1
 DEFAULT_OUTPUT_DIR = Path("/tmp/docshield-real-evaluation")
 DEFAULT_WORKERS = max(1, min(4, os.cpu_count() or 1))
 SPLIT_FRACTIONS = {"train": 0.60, "val": 0.20, "test": 0.20}
+ABLATION_TARGET_FPR = 0.02
 
 
 @dataclass(frozen=True)
@@ -280,6 +283,10 @@ def _evaluate(sample: Sample, calibration: dict[str, Any] | None, output_dir: Pa
              "supporting_signals": _attr(region, "supporting_signals", [])}
             for region in fusion_regions
         ], separators=(",", ":"))
+        row["fusion_score_without_detector_json"] = json.dumps({
+            detector: _fusion_score_without_detector(result, detector)
+            for detector in DETECTOR_NAMES
+        }, separators=(",", ":"))
         flagged_genuine = sample.label == "genuine" and row["outcome"] in {"SUSPICIOUS", "TAMPERED"}
         missed_tampered = sample.label == "tampered" and row["outcome"] == "GENUINE"
         if (flagged_genuine or missed_tampered) and _attr(result, "heatmap_overlay_base64"):
@@ -304,6 +311,7 @@ def _evaluate(sample: Sample, calibration: dict[str, Any] | None, output_dir: Pa
             row[f"{detector}_legacy_fired"] = ""
         row["regions_json"] = "[]"
         row["fused_regions_json"] = "[]"
+        row["fusion_score_without_detector_json"] = "{}"
         row["semantic_signals_json"] = "[]"
         row["top_contributing_signals_json"] = "[]"
         row["pdf_forensics_json"] = "[]"
@@ -350,6 +358,74 @@ def _auc(labels: list[int], scores: list[float]) -> float | None:
         position = end
     positive_rank_sum = sum(ranks[index] for index, label in enumerate(labels) if label)
     return (positive_rank_sum - positives * (positives + 1) / 2) / (positives * negatives)
+
+
+def _threshold_at_target_fpr(scores: list[float], labels: list[int], target_fpr: float) -> float | None:
+    clean_scores = [score for score, label in zip(scores, labels) if label == 0]
+    if not clean_scores:
+        return None
+    allowed_false_positives = math.floor(target_fpr * len(clean_scores))
+    above_max = math.nextafter(max(scores), math.inf) if scores else math.inf
+    candidates = sorted(set(float(value) for value in scores), reverse=True) + [above_max]
+    valid = [
+        threshold for threshold in candidates
+        if sum(score >= threshold for score in clean_scores) <= allowed_false_positives
+    ]
+    return min(valid) if valid else above_max
+
+
+def _fusion_score_from_row(row: dict[str, Any], detector: str | None = None) -> float | None:
+    try:
+        if detector is None:
+            return float(row["fusion_score"])
+        ablations = json.loads(row.get("fusion_score_without_detector_json") or "{}")
+        return float(ablations[detector])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def _score_operating_metrics(
+    rows: list[dict[str, Any]],
+    detector: str | None,
+    threshold: float | None,
+) -> dict[str, float | None]:
+    if threshold is None:
+        return {"roc_auc": None, "test_fpr": None, "test_recall": None}
+    valid = [(row, _fusion_score_from_row(row, detector)) for row in rows if not row.get("error")]
+    valid = [(row, score) for row, score in valid if score is not None]
+    labels = [int(row["label"] == "tampered") for row, _ in valid]
+    scores = [float(score) for _, score in valid]
+    genuine_scores = [score for score, label in zip(scores, labels) if label == 0]
+    tampered_scores = [score for score, label in zip(scores, labels) if label == 1]
+    return {
+        "roc_auc": _auc(labels, scores),
+        "test_fpr": sum(score >= threshold for score in genuine_scores) / len(genuine_scores) if genuine_scores else None,
+        "test_recall": sum(score >= threshold for score in tampered_scores) / len(tampered_scores) if tampered_scores else None,
+    }
+
+
+def _fusion_score_without_detector(result: Any, detector: str) -> int:
+    original_signals = _attr(result, "signals")
+    if original_signals is None:
+        evidence = _attr(_attr(result, "fusion"), "evidence")
+        return int(_attr(evidence, "overall_score", 0) or 0)
+    if hasattr(original_signals, "model_copy"):
+        signals = original_signals.model_copy(deep=True)
+    else:
+        signals = copy.deepcopy(original_signals)
+    removed_signal = _attr(signals, detector)
+    if removed_signal is not None:
+        if isinstance(removed_signal, dict):
+            removed_signal["available"] = False
+        else:
+            removed_signal.available = False
+    remaining_regions = [
+        region for region in (_attr(result, "regions", []) or [])
+        if str(_attr(region, "source", "")).lower() != detector
+    ]
+    ablated = fuse_signals_full(signals, remaining_regions)
+    evidence = _attr(ablated, "evidence")
+    return int(_attr(evidence, "overall_score", 0) or 0)
 
 
 def _cluster_bootstrap_ci(
@@ -443,6 +519,56 @@ def _summarize(rows: list[dict[str, Any]], calibration_version: str) -> dict[str
         input_class: _metric_values([row for row in rows if row.get("input_class") == input_class])
         for input_class in sorted({row.get("input_class", "unknown") for row in rows})
     }
+    validation_rows = [row for row in rows if row.get("split") == "val" and not row.get("error")]
+    test_rows = [row for row in rows if row.get("split") == "test" and not row.get("error")]
+
+    def ablation_entry(detector: str | None) -> dict[str, Any]:
+        validation_scores = [
+            score for row in validation_rows
+            if (score := _fusion_score_from_row(row, detector)) is not None
+        ]
+        validation_labels = [
+            int(row["label"] == "tampered") for row in validation_rows
+            if _fusion_score_from_row(row, detector) is not None
+        ]
+        threshold = _threshold_at_target_fpr(validation_scores, validation_labels, ABLATION_TARGET_FPR)
+        metrics = _score_operating_metrics(test_rows, detector, threshold)
+
+        def bootstrap_metric(metric_name: str):
+            return _cluster_bootstrap_ci(
+                test_rows,
+                lambda sample: _score_operating_metrics(sample, detector, threshold)[metric_name],
+            )
+
+        return {
+            "validation_threshold": threshold,
+            "validation_target_fpr": ABLATION_TARGET_FPR,
+            **metrics,
+            "roc_auc_source_cluster_95ci": bootstrap_metric("roc_auc"),
+            "test_fpr_source_cluster_95ci": bootstrap_metric("test_fpr"),
+            "test_recall_source_cluster_95ci": bootstrap_metric("test_recall"),
+        }
+
+    full_ablation = ablation_entry(None)
+    without_detector = {}
+    for detector in DETECTOR_NAMES:
+        result_without = ablation_entry(detector)
+        result_without["delta_roc_auc_vs_full"] = (
+            result_without["roc_auc"] - full_ablation["roc_auc"]
+            if result_without["roc_auc"] is not None and full_ablation["roc_auc"] is not None else None
+        )
+        result_without["delta_test_recall_vs_full"] = (
+            result_without["test_recall"] - full_ablation["test_recall"]
+            if result_without["test_recall"] is not None and full_ablation["test_recall"] is not None else None
+        )
+        without_detector[detector] = result_without
+    summary["ablation"] = {
+        "target_fpr": ABLATION_TARGET_FPR,
+        "validation_source_document_count": len({row["source_doc"] for row in validation_rows}),
+        "test_source_document_count": len({row["source_doc"] for row in test_rows}),
+        "full_fusion": full_ablation,
+        "without_detector": without_detector,
+    }
     for metric_name, metric_fn in (
         ("genuine_false_positive_rate", lambda sample: _metric_values(sample)["genuine_false_positive_rate"]),
         ("tampered_detection_rate", lambda sample: _metric_values(sample)["tampered_detection_rate"]),
@@ -515,7 +641,7 @@ def evaluate(
               "model_probability", "top_contributing_signals_json", "pdf_forensics_json", "latency_ms", "heatmap_path"]
     for detector in DETECTOR_NAMES:
         fields.extend((f"{detector}_score", f"{detector}_applicable", f"{detector}_regions", f"{detector}_fired", f"{detector}_legacy_fired"))
-    fields.extend(("regions_json", "fused_regions_json", "error"))
+    fields.extend(("regions_json", "fused_regions_json", "fusion_score_without_detector_json", "error"))
     csv_path = output_dir / "eval_real.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -543,6 +669,16 @@ def _print_summary(summary: dict[str, Any]) -> None:
         fmt = lambda value: "n/a" if value is None else f"{value:.3f}"
         print(f"{name:22s} {fmt(row['genuine_mean']):>7s} {fmt(row['genuine_p95']):>8s} {fmt(row['genuine_p99']):>8s}"
               f" {fmt(row['genuine_legacy_fire_rate']):>14s} {fmt(row['tampered_legacy_fire_rate']):>15s}")
+    ablation = summary.get("ablation", {})
+    if ablation:
+        fmt = lambda value: "n/a" if value is None else f"{value:.3f}"
+        full = ablation["full_fusion"]
+        print("\nDetector ablation (cutoffs fitted on validation genuine rows; metrics on test split)")
+        print(f"{'configuration':24s} {'AUC':>8s} {'test FPR':>10s} {'recall @ 2% FPR':>17s} {'Δ AUC':>9s} {'Δ recall':>10s}")
+        print(f"{'full fusion':24s} {fmt(full['roc_auc']):>8s} {fmt(full['test_fpr']):>10s} {fmt(full['test_recall']):>17s} {'—':>9s} {'—':>10s}")
+        for detector, result in ablation["without_detector"].items():
+            print(f"without {detector:15s} {fmt(result['roc_auc']):>8s} {fmt(result['test_fpr']):>10s} {fmt(result['test_recall']):>17s} "
+                  f"{fmt(result['delta_roc_auc_vs_full']):>9s} {fmt(result['delta_test_recall_vs_full']):>10s}")
     print("\nOutcome counts")
     print(json.dumps(summary["outcome_counts_by_label"], indent=2))
     print(f"FPR={summary['genuine_false_positive_rate']} CI95={summary['genuine_false_positive_95ci']} | "
