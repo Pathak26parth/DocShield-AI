@@ -66,6 +66,7 @@ class Signals(BaseModel):
     photo_replacement: Optional[ForensicSignal] = None
     recapture: Optional[ForensicSignal] = None
     pdf_forensics: Optional[ForensicSignal] = None
+    pdf_input_class: str = "unknown_pdf"
     image_width: int = 0
     image_height: int = 0
     image_format: str = "UNKNOWN"
@@ -134,3 +135,4 @@ class ForensicResult(BaseModel):
     outcome_source: str = "quality_fallback"
     heatmap_overlay_base64: Optional[str] = None
     pdf_forensics: List[Dict[str, Any]] = []
+    pdf_input_class: Optional[str] = None

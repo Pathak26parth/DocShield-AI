@@ -47,7 +47,7 @@ from image_tampering.forensic.double_jpeg import analyze_double_jpeg
 from image_tampering.forensic.photo_replacement import analyze_photo_replacement
 from image_tampering.forensic.recapture import analyze_recapture
 from image_tampering.forensic.reliability import estimate_forensic_reliability
-from image_tampering.forensic.pdf_structure import analyze_pdf_structure
+from image_tampering.forensic.pdf_structure import analyze_pdf_structure, classify_pdf_input_class
 from image_tampering.forensic.config import RELIABILITY_MIN
 from image_tampering.forensic.config import DOUBLE_JPEG_SUPPORTED_FORMATS
 from image_tampering.forensic.fusion import fuse_signals, fuse_signals_full
@@ -90,6 +90,16 @@ def _native_tiles(image: np.ndarray):
         boxes = [boxes[i] for i in sorted(set(indices.tolist()))]
     for x, y, tile_w, tile_h in boxes:
         yield x, y, image[y:y + tile_h, x:x + tile_w]
+
+
+def _not_applicable_pdf_signal(name: str, reason: str) -> ForensicSignal:
+    return ForensicSignal(
+        name=name,
+        score=None,
+        confidence=None,
+        available=False,
+        evidence=[{"reason": reason, "applicable": False}],
+    )
 
 
 def _run_on_native_tiles(image: np.ndarray, name: str, analyzer) -> ForensicSignal:
@@ -227,6 +237,7 @@ def _run_forensic_pipeline_pdf(
         debug_dir=pdf_debug_base
     )
     pdf_structure_sig, pdf_findings = analyze_pdf_structure(pdf_bytes, ocr_text)
+    pdf_input_class = classify_pdf_input_class(pdf_structure_sig)
 
     page_results = []
     all_regions: list[SuspiciousRegion] = []
@@ -247,98 +258,112 @@ def _run_forensic_pipeline_pdf(
         # Quality (identical to image pipeline)
         quality_data = calculate_quality_metrics(grayscale)
 
-        native_tiles = (orig_rgb.shape[:2] != work_rgb.shape[:2]) and (orig_rgb.shape[0] * orig_rgb.shape[1] <= TILE_MAX_PIXELS)
-        if native_tiles:
-            ela_sig = _run_on_native_tiles(orig_rgb, "ela", lambda tile: analyze_ela(tile, quality=95))
-            noise_sig = _run_on_native_tiles(
-                orig_rgb, "noise",
-                lambda tile: analyze_noise(tile, noise_residual=generate_representations(tile)["noise_residual"]),
-            )
-        else:
-            # PDF-aware variants suppress normal vector-rendering artifacts.
-            ela_sig = analyze_pdf_ela(
-                working_image_rgb=work_rgb,
-                quality=95,
-                coordinate_mapper=mapper,
-                save_debug=save_debug,
-                debug_dir=page_dir
-            )
-            noise_sig = analyze_pdf_noise(
-                working_image_rgb=work_rgb,
-                noise_residual=noise_residual,
-                coordinate_mapper=mapper,
-                save_debug=save_debug,
-                debug_dir=page_dir
-            )
-        copymove_sig = analyze_pdf_copy_move(
-            working_image_rgb=work_rgb,
-            coordinate_mapper=mapper,
-            save_debug=save_debug,
-            debug_dir=page_dir
-        )
         double_sig = ForensicSignal(
             name="double_jpeg", score=0.0, confidence=0.0, available=False,
             evidence=[{"reason": "Double-JPEG analysis requires a JPEG source image."}],
         )
-        photo_sig = analyze_photo_replacement(work_rgb, coordinate_mapper=mapper)
-        recapture_sig = analyze_recapture(work_rgb)
-        page_recapture_likelihood = float((recapture_sig.statistics or {}).get("recapture_likelihood", 0.0))
-        page_reliability = estimate_forensic_reliability(
-            orig_rgb.shape[1], orig_rgb.shape[0], quality_data["blur_detected"], None, page_recapture_likelihood,
+        recapture_sig = _not_applicable_pdf_signal(
+            "recapture", "PDF rasterization does not preserve camera or screen recapture evidence."
         )
-        stamp_sig = analyze_stamps(
-            working_image_rgb=work_rgb,
-            grayscale=grayscale,
-            hsv=hsv,
-            lab=lab,
-            noise_residual=noise_residual,
-            coordinate_mapper=mapper,
-            ela_regions=ela_sig.regions if ela_sig else [],
-            noise_regions=noise_sig.regions if noise_sig else [],
-            copy_move_regions=copymove_sig.regions if copymove_sig else [],
-            save_debug=save_debug,
-            debug_dir=page_dir
-        )
-        if native_tiles:
-            splicing_sig = _run_on_native_tiles(orig_rgb, "splicing", lambda tile: analyze_splicing(tile, original_image_rgb=tile))
-            alteration_sig = _run_on_native_tiles(orig_rgb, "content_alteration", lambda tile: analyze_content_alteration(tile, **generate_representations(tile)))
-            text_tampering_sig = _run_on_native_tiles(orig_rgb, "text_tampering", lambda tile: analyze_text_tampering(tile, **generate_representations(tile)))
+        page_recapture_likelihood = 0.0
+        if pdf_input_class == "digital_pdf":
+            reason = "The PDF has an extractable text layer and no embedded page images; raster camera forensics do not apply."
+            ela_sig = _not_applicable_pdf_signal("ela", reason)
+            noise_sig = _not_applicable_pdf_signal("noise", reason)
+            copymove_sig = _not_applicable_pdf_signal("copy_move", reason)
+            photo_sig = _not_applicable_pdf_signal("photo_replacement", reason)
+            stamp_sig = _not_applicable_pdf_signal("stamp", reason)
+            splicing_sig = _not_applicable_pdf_signal("splicing", reason)
+            alteration_sig = _not_applicable_pdf_signal("content_alteration", reason)
+            text_tampering_sig = _not_applicable_pdf_signal("text_tampering", reason)
+            page_reliability = 1.0
         else:
-            splicing_sig = analyze_splicing(
+            native_tiles = (orig_rgb.shape[:2] != work_rgb.shape[:2]) and (orig_rgb.shape[0] * orig_rgb.shape[1] <= TILE_MAX_PIXELS)
+            if native_tiles:
+                ela_sig = _run_on_native_tiles(orig_rgb, "ela", lambda tile: analyze_pdf_ela(tile, quality=95))
+                noise_sig = _run_on_native_tiles(
+                    orig_rgb, "noise",
+                    lambda tile: analyze_pdf_noise(tile, noise_residual=generate_representations(tile)["noise_residual"]),
+                )
+            else:
+                ela_sig = analyze_pdf_ela(
+                    working_image_rgb=work_rgb,
+                    quality=95,
+                    coordinate_mapper=mapper,
+                    save_debug=save_debug,
+                    debug_dir=page_dir
+                )
+                noise_sig = analyze_pdf_noise(
+                    working_image_rgb=work_rgb,
+                    noise_residual=noise_residual,
+                    coordinate_mapper=mapper,
+                    save_debug=save_debug,
+                    debug_dir=page_dir
+                )
+            copymove_sig = analyze_pdf_copy_move(
                 working_image_rgb=work_rgb,
-                original_image_rgb=orig_rgb,
                 coordinate_mapper=mapper,
                 save_debug=save_debug,
                 debug_dir=page_dir
             )
-            alteration_sig = analyze_content_alteration(
+            photo_sig = analyze_photo_replacement(work_rgb, coordinate_mapper=mapper)
+            page_reliability = estimate_forensic_reliability(
+                orig_rgb.shape[1], orig_rgb.shape[0], quality_data["blur_detected"], None, 0.0,
+            )
+            stamp_sig = analyze_stamps(
                 working_image_rgb=work_rgb,
                 grayscale=grayscale,
                 hsv=hsv,
                 lab=lab,
                 noise_residual=noise_residual,
                 coordinate_mapper=mapper,
+                ela_regions=ela_sig.regions if ela_sig else [],
+                noise_regions=noise_sig.regions if noise_sig else [],
+                copy_move_regions=copymove_sig.regions if copymove_sig else [],
                 save_debug=save_debug,
                 debug_dir=page_dir
             )
-            text_tampering_sig = analyze_text_tampering(
-                working_image_rgb=work_rgb,
-                grayscale=grayscale,
-                hsv=hsv,
-                lab=lab,
-                noise_residual=noise_residual,
-                coordinate_mapper=mapper,
-                save_debug=save_debug,
-                debug_dir=page_dir
-            )
+            if native_tiles:
+                splicing_sig = _run_on_native_tiles(orig_rgb, "splicing", lambda tile: analyze_splicing(tile, original_image_rgb=tile))
+                alteration_sig = _run_on_native_tiles(orig_rgb, "content_alteration", lambda tile: analyze_content_alteration(tile, **generate_representations(tile)))
+                text_tampering_sig = _run_on_native_tiles(orig_rgb, "text_tampering", lambda tile: analyze_text_tampering(tile, **generate_representations(tile)))
+            else:
+                splicing_sig = analyze_splicing(
+                    working_image_rgb=work_rgb,
+                    original_image_rgb=orig_rgb,
+                    coordinate_mapper=mapper,
+                    save_debug=save_debug,
+                    debug_dir=page_dir
+                )
+                alteration_sig = analyze_content_alteration(
+                    working_image_rgb=work_rgb,
+                    grayscale=grayscale,
+                    hsv=hsv,
+                    lab=lab,
+                    noise_residual=noise_residual,
+                    coordinate_mapper=mapper,
+                    save_debug=save_debug,
+                    debug_dir=page_dir
+                )
+                text_tampering_sig = analyze_text_tampering(
+                    working_image_rgb=work_rgb,
+                    grayscale=grayscale,
+                    hsv=hsv,
+                    lab=lab,
+                    noise_residual=noise_residual,
+                    coordinate_mapper=mapper,
+                    save_debug=save_debug,
+                    debug_dir=page_dir
+                )
 
-        ocr_consistency_sig = analyze_ocr_text_consistency(
-            orig_rgb,
-            ocr_regions,
-            ocr_text if page_num == 1 else None,
-            page=page_num,
-        )
-        text_tampering_sig = _merge_text_signals(text_tampering_sig, ocr_consistency_sig)
+        if pdf_input_class != "digital_pdf":
+            ocr_consistency_sig = analyze_ocr_text_consistency(
+                orig_rgb,
+                ocr_regions,
+                ocr_text if page_num == 1 else None,
+                page=page_num,
+            )
+            text_tampering_sig = _merge_text_signals(text_tampering_sig, ocr_consistency_sig)
 
         # Tag page on detector regions
         for sig in [ela_sig, noise_sig, copymove_sig, stamp_sig, splicing_sig, alteration_sig, text_tampering_sig, double_sig, photo_sig]:
@@ -359,6 +384,7 @@ def _run_forensic_pipeline_pdf(
             photo_replacement=photo_sig,
             recapture=recapture_sig,
             pdf_forensics=pdf_structure_sig,
+            pdf_input_class=pdf_input_class,
             image_width=orig_rgb.shape[1],
             image_height=orig_rgb.shape[0],
             image_format="PDF",
@@ -391,16 +417,17 @@ def _run_forensic_pipeline_pdf(
         page_fusion_res = fuse_signals_full(page_signals, page_regions, page=page_num)
 
         # Log detailed diagnostics for this page
-        cm_stats = copymove_sig.statistics if copymove_sig else {}
+        cm_stats = (copymove_sig.statistics or {}) if copymove_sig else {}
+        format_score = lambda signal: f"{float(signal.score):.4f}" if signal and signal.score is not None else "n/a"
         logging.getLogger(__name__).info(
             f"[PDF PAGE DIAGNOSTICS] Page: {page_num} | "
             f"Orig Dim: {orig_rgb.shape[1]}x{orig_rgb.shape[0]} | "
             f"Work Dim: {work_rgb.shape[1]}x{work_rgb.shape[0]} | "
             f"Scale: {mapper.scale_x:.2f} | Format: PDF | "
-            f"ELA: {ela_sig.score:.4f} | Noise: {noise_sig.score:.4f} | "
-            f"CM: {copymove_sig.score:.4f} (kp={cm_stats.get('keypoints', 0)}, cands={cm_stats.get('candidate_matches', 0)}, verified={cm_stats.get('verified_matches', 0)}, clusters={cm_stats.get('clusters', 0)}, largest={cm_stats.get('largest_cluster', 0)}) | "
-            f"Splicing: {splicing_sig.score:.4f} | ContentAlt: {alteration_sig.score:.4f} | TextTampering: {text_tampering_sig.score:.4f} | Stamp: {stamp_sig.score:.4f} | "
-            f"Metadata: {doc_metadata_sig.score:.4f} | Page Score: {page_fusion_res.score:.4f} ({page_fusion_res.risk_level})"
+            f"ELA: {format_score(ela_sig)} | Noise: {format_score(noise_sig)} | "
+            f"CM: {format_score(copymove_sig)} (kp={cm_stats.get('keypoints', 0)}, cands={cm_stats.get('candidate_matches', 0)}, verified={cm_stats.get('verified_matches', 0)}, clusters={cm_stats.get('clusters', 0)}, largest={cm_stats.get('largest_cluster', 0)}) | "
+            f"Splicing: {format_score(splicing_sig)} | ContentAlt: {format_score(alteration_sig)} | TextTampering: {format_score(text_tampering_sig)} | Stamp: {format_score(stamp_sig)} | "
+            f"Metadata: {format_score(doc_metadata_sig)} | Page Score: {page_fusion_res.score:.4f} ({page_fusion_res.risk_level})"
         )
 
         if save_debug and page_dir:
@@ -519,6 +546,7 @@ def _run_forensic_pipeline_pdf(
         photo_replacement=pick_strongest_signal("photo_replacement"),
         recapture=pick_strongest_signal("recapture"),
         pdf_forensics=pdf_structure_sig,
+        pdf_input_class=pdf_input_class,
     )
 
     recapture_likelihood = float((doc_signals.recapture.statistics or {}).get("recapture_likelihood", 0.0)) if doc_signals.recapture else 0.0
@@ -562,6 +590,7 @@ def _run_forensic_pipeline_pdf(
         outcome=outcome,
         outcome_source=outcome_source,
         pdf_forensics=pdf_findings,
+        pdf_input_class=pdf_input_class,
         heatmap_overlay_base64=_heatmap_overlay_base64(best_page["orig_rgb"], best_page["regions"], best_page["page_num"]),
     )
 

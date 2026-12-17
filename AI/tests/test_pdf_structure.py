@@ -1,4 +1,5 @@
-from image_tampering.forensic.pdf_structure import analyze_pdf_structure
+from image_tampering.forensic.pdf_structure import analyze_pdf_structure, classify_pdf_input_class
+from image_tampering.schemas.forensic import ForensicSignal
 
 
 def test_pdf_structure_flags_incremental_revision_markers():
@@ -58,3 +59,18 @@ def test_pdf_text_layer_ocr_divergence_is_reported(monkeypatch):
     assert signal.score == 0.70
     assert any(finding["code"] == "PDF_TEXT_OCR_DIVERGENCE" for finding in findings)
     assert any(finding["code"] == "PDF_CREATOR_PRODUCER_MISMATCH" for finding in findings)
+
+
+def test_pdf_input_class_separates_vector_scanned_and_mixed_documents():
+    def signal(text_layer, image_count):
+        return ForensicSignal(name="pdf_forensics", statistics={
+            "has_text_layer": float(text_layer),
+            "image_count": float(image_count),
+            "page_count": 1.0,
+        })
+
+    assert classify_pdf_input_class(signal(True, 0)) == "digital_pdf"
+    assert classify_pdf_input_class(signal(False, 0)) == "digital_pdf"
+    assert classify_pdf_input_class(signal(False, 1)) == "scanned_pdf"
+    assert classify_pdf_input_class(signal(True, 1)) == "mixed_pdf"
+    assert classify_pdf_input_class(ForensicSignal(name="pdf_forensics", statistics={})) == "unknown_pdf"

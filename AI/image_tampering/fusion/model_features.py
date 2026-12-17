@@ -19,6 +19,7 @@ DETECTOR_FEATURE_KEYS = (
 )
 REGION_STRENGTHS = ("STRONG", "MODERATE", "WEAK", "NONE")
 IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "PDF", "OTHER")
+PDF_INPUT_CLASSES = ("digital_pdf", "scanned_pdf", "mixed_pdf", "unknown_pdf")
 
 FEATURE_NAMES = tuple(
     name
@@ -28,6 +29,7 @@ FEATURE_NAMES = tuple(
     "max_region_score", "log_image_width", "log_image_height", "forensic_reliability",
     "semantic_signal_count", "semantic_high_signal_count",
 ) + tuple(f"format_{fmt.lower()}" for fmt in IMAGE_FORMATS)
+FEATURE_NAMES = FEATURE_NAMES + tuple(f"pdf_input_{name.removesuffix('_pdf')}" for name in PDF_INPUT_CLASSES)
 
 
 def _field(value: Any, key: str, default: Any = None) -> Any:
@@ -77,4 +79,9 @@ def extract_feature_vector(
         normalized_format = "OTHER"
     for fmt in IMAGE_FORMATS:
         out[f"format_{fmt.lower()}"] = float(normalized_format == fmt)
+    pdf_class = str(_field(signals, "pdf_input_class", "unknown_pdf") or "unknown_pdf").lower()
+    if normalized_format != "PDF" or pdf_class not in PDF_INPUT_CLASSES:
+        pdf_class = ""
+    for class_name in PDF_INPUT_CLASSES:
+        out[f"pdf_input_{class_name.removesuffix('_pdf')}"] = float(pdf_class == class_name)
     return {name: out.get(name, 0.0) for name in FEATURE_NAMES}

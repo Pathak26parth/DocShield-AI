@@ -116,6 +116,7 @@ def analyze_pdf_structure(pdf_bytes: bytes, raster_ocr_text: str | None = None) 
         "page_count": float(page_count),
         "image_count": float(image_count),
         "font_count": float(len(font_names)),
+        "has_text_layer": float(has_text_layer),
         "incremental_update_markers": float(incremental_markers),
         "low_dpi_image_count": float(low_dpi_image_count),
         "pdf_text_characters": float(len(normalized_pdf_text)),
@@ -126,4 +127,18 @@ def analyze_pdf_structure(pdf_bytes: bytes, raster_ocr_text: str | None = None) 
     if not evidence:
         evidence.append({"message": f"Inspected {page_count} PDF page(s), {image_count} embedded image(s), and {len(font_names)} font resource(s).", "severity": "LOW"})
     return ForensicSignal(name="pdf_forensics", score=float(score), available=True, evidence=evidence, statistics=statistics), findings
+
+
+def classify_pdf_input_class(signal: ForensicSignal) -> str:
+    """Classify PDF raster origin from its structure, without camera-noise guesses."""
+    statistics = signal.statistics or {}
+    has_text_layer = float(statistics.get("has_text_layer", 0.0)) >= 1.0
+    image_count = float(statistics.get("image_count", 0.0))
+    if image_count <= 0 and float(statistics.get("page_count", 0.0)) > 0:
+        return "digital_pdf"
+    if has_text_layer and image_count > 0:
+        return "mixed_pdf"
+    if image_count > 0:
+        return "scanned_pdf"
+    return "unknown_pdf"
 

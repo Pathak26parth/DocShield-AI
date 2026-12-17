@@ -252,6 +252,7 @@ export class TamperingDetectorService {
       mimeType: version.mime_type,
       totalIndicators: indicators.length,
       quality: forensicResult.quality,
+      pdfInputClass: forensicResult.pdf_input_class || null,
       forensicReliability: forensicResult.forensic_reliability ?? null,
       recaptureLikelihood: forensicResult.recapture_likelihood ?? null,
       forensicStatus: forensicResult.forensic_status || 'RELIABLE',

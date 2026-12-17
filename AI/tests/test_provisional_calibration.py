@@ -53,6 +53,17 @@ def test_information_only_detector_is_removed_from_learned_features():
     assert features["content_alteration_region_count"] == 0
 
 
+def test_learned_fusion_features_separate_pdf_input_classes():
+    digital = extract_feature_vector(Signals(pdf_input_class="digital_pdf"), [], 800, 1100, "PDF", 1.0)
+    scanned = extract_feature_vector(Signals(pdf_input_class="scanned_pdf"), [], 800, 1100, "PDF", 0.8)
+    image = extract_feature_vector(Signals(), [], 800, 1100, "PNG", 1.0)
+
+    assert digital["pdf_input_digital"] == 1.0
+    assert scanned["pdf_input_scanned"] == 1.0
+    assert image["pdf_input_digital"] == 0.0
+    assert image["pdf_input_unknown"] == 0.0
+
+
 def test_uncalibrated_pipeline_never_calls_high_hand_rule_tampered():
     assert classify_tampering_outcome({"risk_level": "CRITICAL"}, "RELIABLE")[0] == "SUSPICIOUS"
     assert classify_tampering_outcome({"risk_level": "LOW"}, "RELIABLE")[0] == "GENUINE"

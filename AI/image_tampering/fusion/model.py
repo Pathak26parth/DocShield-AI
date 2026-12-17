@@ -82,6 +82,8 @@ def predict_fusion_model(features: dict[str, float]) -> dict[str, Any] | None:
             signal = "spatial_corroboration"
         elif name.startswith("semantic_"):
             signal = "semantic_evidence"
+        elif name.startswith("pdf_input_"):
+            signal = "pdf_structure_context"
         elif name.startswith("format_") or name.startswith("log_image_") or name == "forensic_reliability":
             signal = "image_context"
         by_signal[signal] = by_signal.get(signal, 0.0) + float(influence)

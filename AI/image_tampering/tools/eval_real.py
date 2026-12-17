@@ -110,7 +110,7 @@ def _directory_samples(genuine_dir: Path, tampered_dir: Path, regression_dir: Pa
             continue
         for path in sorted(candidate for candidate in root.rglob("*") if candidate.is_file() and candidate.suffix.lower() in SUPPORTED_SUFFIXES):
             relative = path.relative_to(root).as_posix()
-            input_class = "digital_pdf" if path.suffix.lower() == ".pdf" else "unknown"
+            input_class = "pdf_unknown" if path.suffix.lower() == ".pdf" else "unknown"
             rows.append(Sample(path, label, path.stem, input_class, None, relative))
     return rows
 
@@ -233,6 +233,7 @@ def _evaluate(sample: Sample, calibration: dict[str, Any] | None, output_dir: Pa
             "image_width": _attr(_attr(result, "image"), "width"),
             "image_height": _attr(_attr(result, "image"), "height"),
             "image_format": _attr(_attr(result, "image"), "format"),
+            "pdf_input_class": _attr(result, "pdf_input_class"),
             "brightness": _quality_value(result, "brightness"),
             "contrast": _quality_value(result, "contrast"),
             "sharpness": _quality_value(result, "sharpness"),
@@ -253,6 +254,8 @@ def _evaluate(sample: Sample, calibration: dict[str, Any] | None, output_dir: Pa
             "pdf_forensics_json": json.dumps(_attr(result, "pdf_forensics", []) or [], separators=(",", ":")),
             "latency_ms": (time.perf_counter() - started) * 1000,
         })
+        if row["pdf_input_class"]:
+            row["input_class"] = row["pdf_input_class"]
         jpeg_quality = None
         if sample.path.suffix.lower() in {".jpg", ".jpeg"}:
             jpeg_quality = estimate_jpeg_quality(sample.path.read_bytes())
@@ -507,7 +510,7 @@ def evaluate(
                 print(f"[{completed}/{len(samples)}] completed ({sample.label}/{sample.path.name})", flush=True)
 
     fields = ["file", "path", "label", "source_doc", "split", "input_class", "image_width", "image_height", "image_format",
-              "brightness", "contrast", "sharpness", "blur_detected", "jpeg_quality", "forensic_reliability", "recapture_likelihood",
+              "brightness", "contrast", "sharpness", "blur_detected", "jpeg_quality", "forensic_reliability", "pdf_input_class", "recapture_likelihood",
               "semantic_signal_count", "semantic_signals_json", "fusion_score", "risk_level", "outcome", "outcome_source",
               "model_probability", "top_contributing_signals_json", "pdf_forensics_json", "latency_ms", "heatmap_path"]
     for detector in DETECTOR_NAMES:
