@@ -35,6 +35,9 @@ export class RiskScoreService {
       tamperingRepository.findLatestByDocument(documentId, organizationId, version.id),
       faceVerificationRepository.findLatestByDocument(documentId, organizationId, version.id),
     ]);
+    const semanticSignals = tampering?.analysis_metadata?.semanticTamperSignals || [];
+    const semanticRules = new Set(semanticSignals.map((signal) => signal.code).filter(Boolean));
+    const isAlreadySemantic = (finding) => semanticRules.has(finding?.rule);
 
     // 2. Run official standards & watchlist validation
     let validationResult = null;
@@ -79,6 +82,7 @@ export class RiskScoreService {
     let findingPoints = 0;
     if (analysis && analysis.findings) {
       for (const f of analysis.findings) {
+        if (isAlreadySemantic(f)) continue;
         if (f.severity === 'CRITICAL') findingPoints += 25;
         else if (f.severity === 'HIGH') findingPoints += 15;
         else if (f.severity === 'MEDIUM') findingPoints += 8;
@@ -91,6 +95,7 @@ export class RiskScoreService {
 
     if (validationResult && validationResult.findings) {
       for (const f of validationResult.findings) {
+        if (isAlreadySemantic(f)) continue;
         if (f.rule === 'DOCUMENT_TYPE_MISMATCH' || f.rule?.includes('MISSING_')) {
           hasDocTypeMismatch = true;
         }
@@ -107,7 +112,9 @@ export class RiskScoreService {
       }
     }
 
-    if (validationResult && !validationResult.isValid) {
+    const validationFindings = validationResult?.findings || [];
+    const hasUnrepresentedValidationFinding = validationFindings.some((finding) => !isAlreadySemantic(finding));
+    if (validationResult && !validationResult.isValid && (validationFindings.length === 0 || hasUnrepresentedValidationFinding)) {
       hasCriticalValidationFailure = true;
     }
 
@@ -118,7 +125,7 @@ export class RiskScoreService {
     breakdown.validationScore = Math.min(45, findingPoints);
 
     if (analysis && analysis.findings) {
-      const criticalFindings = analysis.findings.filter((f) => f.severity === 'CRITICAL' || f.severity === 'HIGH');
+      const criticalFindings = analysis.findings.filter((f) => !isAlreadySemantic(f) && (f.severity === 'CRITICAL' || f.severity === 'HIGH'));
       if (criticalFindings.length > 0) {
         explanationItems.push(`${criticalFindings.length} high/critical validation anomalies found (e.g. ${criticalFindings[0].title}).`);
       }

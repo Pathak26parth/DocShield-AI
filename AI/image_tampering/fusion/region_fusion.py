@@ -16,6 +16,8 @@ from image_tampering.fusion.config import (
     REGION_IOU_THRESHOLD,
     EVIDENCE_STRENGTH_THRESHOLDS,
     COPY_MOVE_STRENGTH_MINIMUM,
+    SINGLE_REGION_STRONG_SCORE,
+    SINGLE_REGION_STRONG_SIGNAL_KEYS,
 )
 from image_tampering.fusion.normalizer import normalize_score, SCORE_NORMALIZATION_CAPS
 
@@ -75,7 +77,7 @@ def attribute_signals_to_region(
 
 # ── Evidence strength ─────────────────────────────────────────────────────────
 
-def get_evidence_strength(supporting_signals: list[str]) -> str:
+def get_evidence_strength(supporting_signals: list[str], region_score: float = 0.0) -> str:
     """
     Calculate evidence strength from the number of independent supporting signals.
 
@@ -95,6 +97,9 @@ def get_evidence_strength(supporting_signals: list[str]) -> str:
     # Elevate copy-move lone-signal to MODERATE minimum
     if has_copy_move and result == "WEAK":
         result = COPY_MOVE_STRENGTH_MINIMUM
+
+    if region_score >= SINGLE_REGION_STRONG_SCORE and any(key in SINGLE_REGION_STRONG_SIGNAL_KEYS for key in supporting_signals):
+        result = "STRONG"
 
     return result
 
@@ -128,7 +133,7 @@ def build_fused_regions(
                 signal_scores[sig_key.upper()] = norm  # uppercase for JSON display
 
         supporting_signals = [k.upper() for k in attribution.keys()]
-        evidence_strength = get_evidence_strength(list(attribution.keys()))
+        evidence_strength = get_evidence_strength(list(attribution.keys()), loc.score)
 
         # Bounding box dict
         bbox: dict[str, int] = {

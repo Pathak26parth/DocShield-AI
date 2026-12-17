@@ -68,6 +68,10 @@ export const AnalysisPage: React.FC = () => {
   const [visualFilter, setVisualFilter] = useState<VisualFilter>('normal');
   const [selectedIndicatorIdx, setSelectedIndicatorIdx] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
+  const heatmapOverlay = tampering?.analysis_metadata?.heatmapOverlayBase64;
+  const heatmapOverlayUrl = heatmapOverlay
+    ? (heatmapOverlay.startsWith('data:') ? heatmapOverlay : `data:image/png;base64,${heatmapOverlay}`)
+    : null;
 
   // Search & Filter States
   const [targetSearch, setTargetSearch] = useState('');
@@ -700,12 +704,18 @@ export const AnalysisPage: React.FC = () => {
                               className="w-full flex-1 border-none bg-[#1a1e24]"
                               title={`PDF Forensic Target: ${selectedDoc?.name}`}
                             />
+                            {heatmapOverlayUrl && (
+                              <div className="p-3 bg-[var(--surface-raised)] border-t border-[var(--border)] space-y-2">
+                                <span className="text-[10px] font-mono uppercase text-[var(--text-3)]">Highest-Risk Page Heatmap</span>
+                                <img src={heatmapOverlayUrl} alt="PDF forensic heatmap overlay" className="max-h-56 max-w-full rounded object-contain" />
+                              </div>
+                            )}
                           </div>
                         ) : (
                           /* Image Forensic Stage with Filters & Bounding Boxes */
                           <div className="relative inline-block max-h-[420px] max-w-full rounded-lg overflow-hidden border border-white/10 shadow-2xl">
                             <img
-                              src={docPreviewUrl}
+                              src={heatmapOverlayUrl || docPreviewUrl}
                               alt={selectedDoc?.name || "Document Target"}
                               className={cn(
                                 'max-h-[420px] object-contain transition-all duration-300',
@@ -716,7 +726,7 @@ export const AnalysisPage: React.FC = () => {
                             />
 
                             {/* Dynamic Bounding Box Overlay for Detected Tampering */}
-                            {tampering?.indicators &&
+                            {!heatmapOverlayUrl && tampering?.indicators &&
                               tampering.indicators.map((ind, idx) => {
                                 const isSelected = selectedIndicatorIdx === idx;
                                 const box = (ind as any).boundingBox || (ind as any).bounding_box;
@@ -764,6 +774,22 @@ export const AnalysisPage: React.FC = () => {
                         </div>
                       )}
                     </div>
+
+                    {(tampering?.analysis_metadata?.forensicStatus === 'UNRELIABLE' || (tampering?.analysis_metadata?.fieldTamperRisk?.length ?? 0) > 0) && (
+                      <div className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] space-y-2 text-xs font-mono">
+                        {tampering?.analysis_metadata?.forensicStatus === 'UNRELIABLE' && (
+                          <p className="text-amber-300">Image reliability {((tampering.analysis_metadata.forensicReliability ?? 0) * 100).toFixed(0)}% — manual review required.</p>
+                        )}
+                        {tampering?.analysis_metadata?.fieldTamperRisk?.map((field, idx) => (
+                          <div key={`${field.field}-${idx}`} className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-2)]">{field.field.replace(/_/g, ' ')}</span>
+                            <Badge variant={field.risk_level === 'HIGH' ? 'threat' : field.risk_level === 'MEDIUM' ? 'warning' : 'neutral'} size="sm">
+                              {field.risk_level || 'LOW'}{field.pixel_signal ? ' · pixel' : ''}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] text-[11px] text-[var(--text-2)] leading-relaxed">
                       {tampering?.has_tampering_detected ? (

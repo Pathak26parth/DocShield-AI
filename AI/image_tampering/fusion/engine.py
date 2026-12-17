@@ -31,9 +31,40 @@ from image_tampering.fusion.score_fusion  import (
     compute_overall_score,
     risk_level_from_score,
     detect_conflict,
+    escalation_reasons,
+    compute_safety_escalation_score,
 )
 from image_tampering.fusion.explanation_engine import generate_explanations
-from image_tampering.fusion.config import WEIGHTS, REGION_IOU_THRESHOLD
+from image_tampering.fusion.config import (
+    WEIGHTS,
+    REGION_IOU_THRESHOLD,
+    NON_TAMPERING_SIGNAL_KEYS,
+    ATTACK_SIGNAL_KEYS,
+    SINGLE_SIGNAL_ESCALATION_THRESHOLD,
+    MODERATE_SIGNAL_THRESHOLD,
+    TAMPERING_EVIDENCE_KEYS,
+    STAMP_SINGLE_SIGNAL_ESCALATION_THRESHOLD,
+    STAMP_SINGLE_SIGNAL_ESCALATION_SCORE,
+)
+from image_tampering.fusion.model_features import extract_feature_vector
+from image_tampering.fusion.model import predict_fusion_model
+from image_tampering.fusion.learning_config import (
+    FUSION_HIGH_SCORE,
+    FUSION_MULTI_STRONG_SIGNAL_COUNT,
+    FUSION_MULTI_STRONG_SIGNAL_THRESHOLD,
+    FUSION_MULTI_STRONG_SIGNAL_FLOOR,
+    FUSION_MODEL_EVIDENCE_GATE_THRESHOLD,
+    FUSION_PROBABILITY_MAX,
+    FUSION_PROBABILITY_MIN,
+    FUSION_SCORE_MAX,
+    FUSION_LOW_SCORE_MAX,
+    FUSION_LOW_SCORE_REFERENCE_SCORE,
+    FUSION_NUMERIC_EPSILON,
+    FUSION_MEDIUM_SCORE,
+    FUSION_SEMANTIC_HIGH_SCORE_FLOOR,
+    FUSION_SEMANTIC_MEDIUM_SCORE_FLOOR,
+    FUSION_STRONG_REGION_SCORE_FLOOR,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +118,10 @@ def fuse(
         "text_tampering":     getattr(signals, "text_tampering", None),
         "stamp":              signals.stamp,
         "metadata":           signals.metadata,
+        "double_jpeg":        getattr(signals, "double_jpeg", None),
+        "photo_replacement":  getattr(signals, "photo_replacement", None),
+        "recapture":          getattr(signals, "recapture", None),
+        "pdf_forensics":     getattr(signals, "pdf_forensics", None),
     }
     for key, sig in _detector_attrs.items():
         if sig and sig.available and sig.regions:
@@ -117,7 +152,86 @@ def fuse(
     logger.info("[REGION BONUS] Score: %d", region_bonus)
 
     # ── Step 5: Weighted overall score ────────────────────────────────────────
-    overall_score = compute_overall_score(normalised_scores, region_bonus, weights, fused_regions=fused_regions)
+    scoring_scores = {key: value for key, value in normalised_scores.items() if key not in NON_TAMPERING_SIGNAL_KEYS}
+    scoring_weights = {key: value for key, value in weights.items() if key not in NON_TAMPERING_SIGNAL_KEYS}
+    handwritten_score = compute_overall_score(scoring_scores, region_bonus, scoring_weights, fused_regions=fused_regions)
+    feature_vector = extract_feature_vector(
+        signals,
+        fused_regions,
+        signals.image_width,
+        signals.image_height,
+        signals.image_format,
+        signals.forensic_reliability,
+        signals.semantic_signal_count,
+        signals.semantic_high_signal_count,
+    )
+    model_prediction = predict_fusion_model(feature_vector)
+    explanations = []
+    if model_prediction is None:
+        overall_score = handwritten_score
+    else:
+        probability = float(model_prediction["probability"])
+        threshold = float(model_prediction["threshold"])
+        if threshold <= FUSION_PROBABILITY_MIN:
+            model_score = FUSION_MEDIUM_SCORE if probability >= threshold else 0
+        elif threshold >= FUSION_PROBABILITY_MAX:
+            model_score = FUSION_MEDIUM_SCORE if probability >= threshold else int(round(probability * FUSION_MEDIUM_SCORE / threshold))
+        elif probability < threshold:
+            low_reference = float(model_prediction["low_score_reference"])
+            if probability <= low_reference or threshold <= low_reference:
+                model_score = int(round(probability * FUSION_LOW_SCORE_REFERENCE_SCORE / max(low_reference, FUSION_NUMERIC_EPSILON)))
+            else:
+                model_score = FUSION_LOW_SCORE_REFERENCE_SCORE + int(round(
+                    (probability - low_reference) * (FUSION_LOW_SCORE_MAX - FUSION_LOW_SCORE_REFERENCE_SCORE)
+                    / (threshold - low_reference)
+                ))
+        else:
+            model_score = FUSION_MEDIUM_SCORE + int(round((probability - threshold) * (FUSION_SCORE_MAX - FUSION_MEDIUM_SCORE) / (FUSION_PROBABILITY_MAX - threshold)))
+
+        safety_floor = 0
+        has_tampering_evidence = any(
+            (scoring_scores.get(key) or 0) >= FUSION_MODEL_EVIDENCE_GATE_THRESHOLD
+            for key in TAMPERING_EVIDENCE_KEYS
+        ) or signals.semantic_signal_count > 0
+        if not has_tampering_evidence:
+            model_score = min(model_score, FUSION_LOW_SCORE_MAX)
+            explanations.append("Model-only elevation was gated because no tampering detector or semantic signal reached the evidence threshold.")
+        direct_safety_score = compute_safety_escalation_score(scoring_scores)
+        if direct_safety_score > safety_floor:
+            safety_floor = direct_safety_score
+            explanations.append("A high-confidence hand-written detector rule set a configured safety floor.")
+        strong_signal_count = sum(
+            (scoring_scores.get(key) or 0) >= FUSION_MULTI_STRONG_SIGNAL_THRESHOLD
+            for key in TAMPERING_EVIDENCE_KEYS
+        )
+        if strong_signal_count >= FUSION_MULTI_STRONG_SIGNAL_COUNT:
+            safety_floor = max(safety_floor, FUSION_MULTI_STRONG_SIGNAL_FLOOR)
+            explanations.append("Three independent strong detector hits set the configured HIGH safety floor.")
+        attack_scores = [scoring_scores.get(key) for key in ATTACK_SIGNAL_KEYS]
+        attack_scores = [value for value in attack_scores if value is not None]
+        moderate_hits = [value for value in attack_scores if value >= MODERATE_SIGNAL_THRESHOLD]
+        if len(moderate_hits) >= 2:
+            safety_floor = max(safety_floor, FUSION_HIGH_SCORE)
+            explanations.append(f"Two or more moderate detector hits set a HIGH floor ({FUSION_HIGH_SCORE}).")
+        elif any(value >= SINGLE_SIGNAL_ESCALATION_THRESHOLD for value in attack_scores):
+            safety_floor = max(safety_floor, FUSION_MEDIUM_SCORE)
+            explanations.append(f"A single strong detector hit set a MEDIUM floor ({FUSION_MEDIUM_SCORE}).")
+        if (scoring_scores.get("stamp") or 0) >= STAMP_SINGLE_SIGNAL_ESCALATION_THRESHOLD:
+            safety_floor = max(safety_floor, STAMP_SINGLE_SIGNAL_ESCALATION_SCORE)
+            explanations.append(f"A high-confidence stamp anomaly set a HIGH floor ({STAMP_SINGLE_SIGNAL_ESCALATION_SCORE}).")
+        if any(getattr(region, "evidence_strength", None) == "STRONG" for region in fused_regions):
+            safety_floor = max(safety_floor, FUSION_STRONG_REGION_SCORE_FLOOR)
+            explanations.append("A strong localized evidence region set the configured safety floor.")
+        if signals.semantic_high_signal_count > 0:
+            safety_floor = max(safety_floor, FUSION_SEMANTIC_HIGH_SCORE_FLOOR)
+            explanations.append("High-severity semantic evidence set the configured safety floor.")
+        elif signals.semantic_signal_count > 0:
+            safety_floor = max(safety_floor, FUSION_SEMANTIC_MEDIUM_SCORE_FLOOR)
+            explanations.append("Semantic evidence set the configured MEDIUM safety floor.")
+
+        overall_score = max(model_score, safety_floor)
+        explanations.insert(0, f"Learned fusion {model_prediction['version']} returned calibrated probability {probability:.3f} (operating threshold {threshold:.3f}).")
+
     overall_level = risk_level_from_score(overall_score)
 
     logger.info("[FUSION] Overall tampering evidence score: %d → %s",
@@ -129,14 +243,16 @@ def fuse(
         logger.warning("[CONFLICT] %s", conflict_note)
 
     # ── Step 7: Human-readable explanations ──────────────────────────────────
-    explanations = generate_explanations(
+    explanations.extend(generate_explanations(
         normalised_scores=normalised_scores,
         fused_regions=fused_regions,
         conflict_detected=conflict_detected,
         conflict_note=conflict_note,
         overall_score=overall_score,
         overall_level=overall_level,
-    )
+    ))
+    if model_prediction is None:
+        explanations.extend(escalation_reasons(scoring_scores))
 
     # ── Assemble FusionEvidence ───────────────────────────────────────────────
     return FusionEvidence(
@@ -149,4 +265,8 @@ def fuse(
         detectors_unavailable=unavailable,
         conflict_detected=conflict_detected,
         conflict_note=conflict_note,
+        model_probability=model_prediction["probability"] if model_prediction else None,
+        model_version=model_prediction["version"] if model_prediction else None,
+        operating_threshold=model_prediction["threshold"] if model_prediction else None,
+        top_contributing_signals=model_prediction["top_contributing_signals"] if model_prediction else [],
     )

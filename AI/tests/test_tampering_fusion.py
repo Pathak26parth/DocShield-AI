@@ -192,6 +192,31 @@ def test_detector_unavailable_fusion_continues():
     assert "error" in result.signals["copy_move"]
 
 
+def test_single_strong_attack_signal_reaches_medium():
+    signals = _signals(content_alteration=_signal("content_alteration", 0.60))
+    result = fuse(signals, localised_regions=[])
+    assert result.overall_level in ("MEDIUM", "HIGH", "CRITICAL")
+    assert any("single strong detector hit" in item.lower() for item in result.explanations)
+
+
+def test_two_moderate_attack_signals_reach_high():
+    signals = _signals(
+        copy_move=_signal("copy_move", 0.36),
+        text_tampering=_signal("text_tampering", 0.37),
+    )
+    result = fuse(signals, localised_regions=[])
+    assert result.overall_score >= 60
+    assert result.overall_level in ("HIGH", "CRITICAL")
+    assert any("two or more moderate" in item.lower() for item in result.explanations)
+
+
+def test_one_high_confidence_region_is_strong():
+    region = _region(100, 100, 50, 50, score=0.82, source="content_alteration")
+    signals = _signals(content_alteration=_signal("content_alteration", 0.82, regions=[region]))
+    result = fuse(signals, [region])
+    assert result.fused_regions[0].evidence_strength == "STRONG"
+
+
 # ── Test 7: Multi-page architecture — page field preserved ────────────────────
 
 def test_page_field_preserved():

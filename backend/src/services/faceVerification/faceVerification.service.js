@@ -7,6 +7,8 @@ import { auditService } from '../audit.service.js';
 import { AUDIT_ACTIONS, FACE_VERIFICATION_STATUSES } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
 import logger from '../../utils/logger.js';
+import { aiClient } from '../ai/aiClient.js';
+import { env } from '../../config/env.js';
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
@@ -74,7 +76,7 @@ export class FaceVerificationService {
   /**
    * Helper to execute the Python ArcFace biometrics CLI
    */
-  async _runPythonBiometrics(docBuffer, liveBuffer, threshold) {
+  async _runPythonBiometricsFallback(docBuffer, liveBuffer, threshold) {
     const scriptPath = await this._findPythonScript();
     if (!scriptPath) {
       logger.warn('Python AI face biometrics script not found on disk, using fallback engine.');
@@ -123,6 +125,24 @@ export class FaceVerificationService {
       try {
         await fs.rm(tempDir, { recursive: true, force: true });
       } catch (e) {}
+    }
+  }
+
+  async _runBiometrics(docBuffer, liveBuffer, threshold, docFilename, docMimeType) {
+    try {
+      return await aiClient.verifyFace(
+        docBuffer,
+        docFilename,
+        docMimeType,
+        liveBuffer,
+        'live.jpg',
+        'image/jpeg',
+        threshold,
+      );
+    } catch (apiErr) {
+      if (!env.AI_SERVICE_SUBPROCESS_FALLBACK) throw apiErr;
+      logger.warn(`[FaceVerification] FastAPI unavailable; using configured Python subprocess fallback: ${apiErr.message}`);
+      return this._runPythonBiometricsFallback(docBuffer, liveBuffer, threshold);
     }
   }
 
@@ -284,7 +304,13 @@ export class FaceVerificationService {
         options.simulatePoorQuality;
 
       if (fileBuffer && referenceBuffer && !isSimulation) {
-        const pyResult = await this._runPythonBiometrics(fileBuffer, referenceBuffer, matchThreshold);
+        const pyResult = await this._runBiometrics(
+          fileBuffer,
+          referenceBuffer,
+          matchThreshold,
+          version.original_filename || 'document.jpg',
+          version.mime_type || 'image/jpeg',
+        );
         if (pyResult) {
           pythonExecuted = true;
           if (pyResult.success && pyResult.data) {

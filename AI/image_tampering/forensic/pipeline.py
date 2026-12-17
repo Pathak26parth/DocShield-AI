@@ -1,8 +1,9 @@
 import os
+import base64
 import logging
 import cv2
 import numpy as np
-from typing import Optional
+from typing import Optional, Any
 
 # Import schemas
 from image_tampering.schemas.forensic import (
@@ -25,7 +26,7 @@ from image_tampering.forensic.preprocessing import (
     load_and_preprocess_pdf,
     is_pdf
 )
-from image_tampering.forensic.quality import calculate_quality_metrics
+from image_tampering.forensic.quality import calculate_quality_metrics, estimate_jpeg_quality
 from image_tampering.forensic.representations import generate_representations
 
 # Import skeletons
@@ -41,9 +42,151 @@ from image_tampering.forensic.pdf_forensics import (
     analyze_pdf_copy_move
 )
 from image_tampering.forensic.content_alteration import analyze_content_alteration
-from image_tampering.forensic.text_tampering import analyze_text_tampering
+from image_tampering.forensic.text_tampering import analyze_text_tampering, analyze_ocr_text_consistency
+from image_tampering.forensic.double_jpeg import analyze_double_jpeg
+from image_tampering.forensic.photo_replacement import analyze_photo_replacement
+from image_tampering.forensic.recapture import analyze_recapture
+from image_tampering.forensic.reliability import estimate_forensic_reliability
+from image_tampering.forensic.pdf_structure import analyze_pdf_structure
+from image_tampering.forensic.config import RELIABILITY_MIN
+from image_tampering.forensic.config import DOUBLE_JPEG_SUPPORTED_FORMATS
 from image_tampering.forensic.fusion import fuse_signals, fuse_signals_full
 from image_tampering.forensic.localization import localize_suspicious_regions
+from image_tampering.forensic.config import (
+    MAX_WORKING_DIM,
+    TILE_SIZE,
+    TILE_OVERLAP,
+    TILE_MAX_PIXELS,
+    TILE_MAX_REGIONS_PER_DETECTOR,
+    TILE_NMS_IOU_THRESHOLD,
+    HEATMAP_MAX_DIM,
+    HEATMAP_MAX_BASE64_BYTES,
+    HEATMAP_MIN_DIM,
+    HEATMAP_DOWNSCALE_FACTOR,
+    HEATMAP_FILL_ALPHA,
+    HEATMAP_FILL_BGR,
+    HEATMAP_OUTLINE_BGR,
+    HEATMAP_OUTLINE_WIDTH,
+    HEATMAP_PNG_COMPRESSION,
+)
+
+
+def _native_tiles(image: np.ndarray):
+    """Yield capped native-resolution tiles and their full-image origins."""
+    height, width = image.shape[:2]
+    step = max(1, TILE_SIZE - TILE_OVERLAP)
+    xs = list(range(0, max(1, width - TILE_SIZE + 1), step))
+    ys = list(range(0, max(1, height - TILE_SIZE + 1), step))
+    last_x, last_y = max(0, width - TILE_SIZE), max(0, height - TILE_SIZE)
+    if not xs or xs[-1] != last_x:
+        xs.append(last_x)
+    if not ys or ys[-1] != last_y:
+        ys.append(last_y)
+    boxes = [(x, y, min(TILE_SIZE, width - x), min(TILE_SIZE, height - y)) for y in ys for x in xs]
+    max_tiles = max(1, TILE_MAX_PIXELS // (TILE_SIZE * TILE_SIZE))
+    if len(boxes) > max_tiles:
+        indices = np.linspace(0, len(boxes) - 1, max_tiles, dtype=int)
+        boxes = [boxes[i] for i in sorted(set(indices.tolist()))]
+    for x, y, tile_w, tile_h in boxes:
+        yield x, y, image[y:y + tile_h, x:x + tile_w]
+
+
+def _run_on_native_tiles(image: np.ndarray, name: str, analyzer) -> ForensicSignal:
+    """Run one detector per native tile and merge boxes into image coordinates."""
+    from image_tampering.fusion.region_fusion import compute_iou
+
+    tile_signals = []
+    regions = []
+    for x, y, tile in _native_tiles(image):
+        signal = analyzer(tile)
+        tile_signals.append(signal)
+        for region in signal.regions or []:
+            region.x += x
+            region.y += y
+            if region.target_x is not None:
+                region.target_x += x
+                region.target_y += y
+            regions.append(region)
+    regions.sort(key=lambda region: region.score, reverse=True)
+    kept = []
+    for region in regions:
+        if any(compute_iou((region.x, region.y, region.width, region.height),
+                           (prior.x, prior.y, prior.width, prior.height)) >= TILE_NMS_IOU_THRESHOLD for prior in kept):
+            continue
+        kept.append(region)
+        if len(kept) >= TILE_MAX_REGIONS_PER_DETECTOR:
+            break
+    available_scores = [signal.score for signal in tile_signals if signal.available and signal.score is not None]
+    return ForensicSignal(
+        name=name,
+        score=max(available_scores, default=0.0),
+        confidence=max((signal.confidence or 0.0 for signal in tile_signals), default=0.0),
+        regions=kept,
+        evidence=[item for signal in tile_signals for item in (signal.evidence or [])],
+        available=any(signal.available for signal in tile_signals),
+        statistics={"native_tiles_analyzed": float(len(tile_signals)),
+                    "native_tiles_with_regions": float(sum(bool(signal.regions) for signal in tile_signals))},
+    )
+
+
+def _merge_text_signals(base: ForensicSignal, extra: ForensicSignal) -> ForensicSignal:
+    """Merge OCR character evidence into the existing text detector signal."""
+    statistics = dict(base.statistics or {})
+    for key, value in (extra.statistics or {}).items():
+        statistics[f"ocr_{key}"] = value
+    return ForensicSignal(
+        name="text_tampering",
+        score=max(float(base.score or 0.0), float(extra.score or 0.0)),
+        confidence=max(float(base.confidence or 0.0), float(extra.confidence or 0.0)),
+        regions=[*(base.regions or []), *(extra.regions or [])],
+        evidence=[*(base.evidence or []), *(extra.evidence or [])],
+        available=bool(base.available or extra.available),
+        statistics=statistics,
+        heatmap_path=base.heatmap_path,
+        map_path=base.map_path,
+    )
+
+
+def _heatmap_overlay_base64(image_rgb: np.ndarray, regions: list[SuspiciousRegion], page: int = 1) -> Optional[str]:
+    """Draw forensic regions over the source image and encode a compact PNG."""
+    if image_rgb is None or image_rgb.size == 0:
+        return None
+    scale = min(1.0, HEATMAP_MAX_DIM / max(image_rgb.shape[:2]))
+    if scale < 1.0:
+        overlay = cv2.resize(image_rgb, (max(1, round(image_rgb.shape[1] * scale)), max(1, round(image_rgb.shape[0] * scale))), interpolation=cv2.INTER_AREA)
+    else:
+        overlay = image_rgb.copy()
+    overlay = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
+    tint = overlay.copy()
+    height, width = overlay.shape[:2]
+    for region in regions or []:
+        if region.page is not None and region.page != page:
+            continue
+        x1 = max(0, min(width - 1, round(region.x * scale)))
+        y1 = max(0, min(height - 1, round(region.y * scale)))
+        x2 = max(x1, min(width - 1, round((region.x + region.width) * scale)))
+        y2 = max(y1, min(height - 1, round((region.y + region.height) * scale)))
+        cv2.rectangle(tint, (x1, y1), (x2, y2), HEATMAP_FILL_BGR, thickness=-1)
+    overlay = cv2.addWeighted(tint, HEATMAP_FILL_ALPHA, overlay, 1.0 - HEATMAP_FILL_ALPHA, 0)
+    for region in regions or []:
+        if region.page is not None and region.page != page:
+            continue
+        x1 = max(0, min(width - 1, round(region.x * scale)))
+        y1 = max(0, min(height - 1, round(region.y * scale)))
+        x2 = max(x1, min(width - 1, round((region.x + region.width) * scale)))
+        y2 = max(y1, min(height - 1, round((region.y + region.height) * scale)))
+        cv2.rectangle(overlay, (x1, y1), (x2, y2), HEATMAP_OUTLINE_BGR, thickness=HEATMAP_OUTLINE_WIDTH)
+    while True:
+        ok, encoded = cv2.imencode(".png", overlay, [cv2.IMWRITE_PNG_COMPRESSION, HEATMAP_PNG_COMPRESSION])
+        if not ok:
+            return None
+        if encoded.size <= HEATMAP_MAX_BASE64_BYTES or min(overlay.shape[:2]) <= HEATMAP_MIN_DIM:
+            return base64.b64encode(encoded).decode("ascii")
+        resized = cv2.resize(overlay, (max(1, round(overlay.shape[1] * HEATMAP_DOWNSCALE_FACTOR)), max(1, round(overlay.shape[0] * HEATMAP_DOWNSCALE_FACTOR))), interpolation=cv2.INTER_AREA)
+        if resized.shape == overlay.shape:
+            return base64.b64encode(encoded).decode("ascii")
+        overlay = resized
+
 
 DEFAULT_DEBUG_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "output")
@@ -53,7 +196,11 @@ def _run_forensic_pipeline_pdf(
     pdf_bytes: bytes,
     filename: str = "document.pdf",
     save_debug: bool = False,
-    debug_dir: Optional[str] = None
+    debug_dir: Optional[str] = None,
+    ocr_text: Optional[str] = None,
+    ocr_regions: Optional[list[dict[str, Any]]] = None,
+    semantic_signal_count: int = 0,
+    semantic_high_signal_count: int = 0,
 ) -> ForensicResult:
     """
     Executes forensic tampering analysis on a PDF document across all its pages
@@ -65,7 +212,7 @@ def _run_forensic_pipeline_pdf(
     pages_data = load_and_preprocess_pdf(
         pdf_bytes=pdf_bytes,
         filename=filename,
-        max_working_dim=1920
+        max_working_dim=MAX_WORKING_DIM
     )
 
     pdf_debug_base = os.path.join(debug_dir, "pdf_debug") if save_debug else None
@@ -78,6 +225,7 @@ def _run_forensic_pipeline_pdf(
         save_debug=save_debug,
         debug_dir=pdf_debug_base
     )
+    pdf_structure_sig, pdf_findings = analyze_pdf_structure(pdf_bytes, ocr_text)
 
     page_results = []
     all_regions: list[SuspiciousRegion] = []
@@ -98,26 +246,44 @@ def _run_forensic_pipeline_pdf(
         # Quality (identical to image pipeline)
         quality_data = calculate_quality_metrics(grayscale)
 
-        # Execute PDF-aware forensic detectors
-        ela_sig = analyze_pdf_ela(
-            working_image_rgb=work_rgb,
-            quality=95,
-            coordinate_mapper=mapper,
-            save_debug=save_debug,
-            debug_dir=page_dir
-        )
-        noise_sig = analyze_pdf_noise(
-            working_image_rgb=work_rgb,
-            noise_residual=noise_residual,
-            coordinate_mapper=mapper,
-            save_debug=save_debug,
-            debug_dir=page_dir
-        )
+        native_tiles = (orig_rgb.shape[:2] != work_rgb.shape[:2]) and (orig_rgb.shape[0] * orig_rgb.shape[1] <= TILE_MAX_PIXELS)
+        if native_tiles:
+            ela_sig = _run_on_native_tiles(orig_rgb, "ela", lambda tile: analyze_ela(tile, quality=95))
+            noise_sig = _run_on_native_tiles(
+                orig_rgb, "noise",
+                lambda tile: analyze_noise(tile, noise_residual=generate_representations(tile)["noise_residual"]),
+            )
+        else:
+            # PDF-aware variants suppress normal vector-rendering artifacts.
+            ela_sig = analyze_pdf_ela(
+                working_image_rgb=work_rgb,
+                quality=95,
+                coordinate_mapper=mapper,
+                save_debug=save_debug,
+                debug_dir=page_dir
+            )
+            noise_sig = analyze_pdf_noise(
+                working_image_rgb=work_rgb,
+                noise_residual=noise_residual,
+                coordinate_mapper=mapper,
+                save_debug=save_debug,
+                debug_dir=page_dir
+            )
         copymove_sig = analyze_pdf_copy_move(
             working_image_rgb=work_rgb,
             coordinate_mapper=mapper,
             save_debug=save_debug,
             debug_dir=page_dir
+        )
+        double_sig = ForensicSignal(
+            name="double_jpeg", score=0.0, confidence=0.0, available=False,
+            evidence=[{"reason": "Double-JPEG analysis requires a JPEG source image."}],
+        )
+        photo_sig = analyze_photo_replacement(work_rgb, coordinate_mapper=mapper)
+        recapture_sig = analyze_recapture(work_rgb)
+        page_recapture_likelihood = float((recapture_sig.statistics or {}).get("recapture_likelihood", 0.0))
+        page_reliability = estimate_forensic_reliability(
+            orig_rgb.shape[1], orig_rgb.shape[0], quality_data["blur_detected"], None, page_recapture_likelihood,
         )
         stamp_sig = analyze_stamps(
             working_image_rgb=work_rgb,
@@ -132,36 +298,49 @@ def _run_forensic_pipeline_pdf(
             save_debug=save_debug,
             debug_dir=page_dir
         )
-        splicing_sig = analyze_splicing(
-            working_image_rgb=work_rgb,
-            original_image_rgb=orig_rgb,
-            coordinate_mapper=mapper,
-            save_debug=save_debug,
-            debug_dir=page_dir
+        if native_tiles:
+            splicing_sig = _run_on_native_tiles(orig_rgb, "splicing", lambda tile: analyze_splicing(tile, original_image_rgb=tile))
+            alteration_sig = _run_on_native_tiles(orig_rgb, "content_alteration", lambda tile: analyze_content_alteration(tile, **generate_representations(tile)))
+            text_tampering_sig = _run_on_native_tiles(orig_rgb, "text_tampering", lambda tile: analyze_text_tampering(tile, **generate_representations(tile)))
+        else:
+            splicing_sig = analyze_splicing(
+                working_image_rgb=work_rgb,
+                original_image_rgb=orig_rgb,
+                coordinate_mapper=mapper,
+                save_debug=save_debug,
+                debug_dir=page_dir
+            )
+            alteration_sig = analyze_content_alteration(
+                working_image_rgb=work_rgb,
+                grayscale=grayscale,
+                hsv=hsv,
+                lab=lab,
+                noise_residual=noise_residual,
+                coordinate_mapper=mapper,
+                save_debug=save_debug,
+                debug_dir=page_dir
+            )
+            text_tampering_sig = analyze_text_tampering(
+                working_image_rgb=work_rgb,
+                grayscale=grayscale,
+                hsv=hsv,
+                lab=lab,
+                noise_residual=noise_residual,
+                coordinate_mapper=mapper,
+                save_debug=save_debug,
+                debug_dir=page_dir
+            )
+
+        ocr_consistency_sig = analyze_ocr_text_consistency(
+            orig_rgb,
+            ocr_regions,
+            ocr_text if page_num == 1 else None,
+            page=page_num,
         )
-        alteration_sig = analyze_content_alteration(
-            working_image_rgb=work_rgb,
-            grayscale=grayscale,
-            hsv=hsv,
-            lab=lab,
-            noise_residual=noise_residual,
-            coordinate_mapper=mapper,
-            save_debug=save_debug,
-            debug_dir=page_dir
-        )
-        text_tampering_sig = analyze_text_tampering(
-            working_image_rgb=work_rgb,
-            grayscale=grayscale,
-            hsv=hsv,
-            lab=lab,
-            noise_residual=noise_residual,
-            coordinate_mapper=mapper,
-            save_debug=save_debug,
-            debug_dir=page_dir
-        )
+        text_tampering_sig = _merge_text_signals(text_tampering_sig, ocr_consistency_sig)
 
         # Tag page on detector regions
-        for sig in [ela_sig, noise_sig, copymove_sig, stamp_sig, splicing_sig, alteration_sig, text_tampering_sig]:
+        for sig in [ela_sig, noise_sig, copymove_sig, stamp_sig, splicing_sig, alteration_sig, text_tampering_sig, double_sig, photo_sig]:
             if sig and sig.regions:
                 for r in sig.regions:
                     r.page = page_num
@@ -174,7 +353,17 @@ def _run_forensic_pipeline_pdf(
             stamp=stamp_sig,
             splicing=splicing_sig,
             content_alteration=alteration_sig,
-            text_tampering=text_tampering_sig
+            text_tampering=text_tampering_sig,
+            double_jpeg=double_sig,
+            photo_replacement=photo_sig,
+            recapture=recapture_sig,
+            pdf_forensics=pdf_structure_sig,
+            image_width=orig_rgb.shape[1],
+            image_height=orig_rgb.shape[0],
+            image_format="PDF",
+            forensic_reliability=page_reliability,
+            semantic_signal_count=semantic_signal_count,
+            semantic_high_signal_count=semantic_high_signal_count,
         )
 
         page_regions = localize_suspicious_regions(
@@ -185,6 +374,8 @@ def _run_forensic_pipeline_pdf(
             splicing_regions=splicing_sig.regions if (splicing_sig and splicing_sig.available) else [],
             content_alteration_regions=alteration_sig.regions if (alteration_sig and alteration_sig.available) else [],
             text_tampering_regions=text_tampering_sig.regions if (text_tampering_sig and text_tampering_sig.available) else [],
+            double_jpeg_regions=double_sig.regions if (double_sig and double_sig.available) else [],
+            photo_replacement_regions=photo_sig.regions if (photo_sig and photo_sig.available) else [],
             overlap_threshold=0.3,
             working_image_rgb=work_rgb,
             coordinate_mapper=mapper,
@@ -226,6 +417,7 @@ def _run_forensic_pipeline_pdf(
             "orig_rgb": orig_rgb,
             "work_rgb": work_rgb,
             "quality_data": quality_data,
+            "forensic_reliability": page_reliability,
             "signals": page_signals,
             "regions": page_regions,
             "fusion": page_fusion_res
@@ -269,7 +461,11 @@ def _run_forensic_pipeline_pdf(
         detectors_available=best_page["fusion"].evidence.detectors_available if best_page["fusion"].evidence else [],
         detectors_unavailable=best_page["fusion"].evidence.detectors_unavailable if best_page["fusion"].evidence else [],
         conflict_detected=best_page["fusion"].evidence.conflict_detected if best_page["fusion"].evidence else False,
-        conflict_note=best_page["fusion"].evidence.conflict_note if best_page["fusion"].evidence else None
+        conflict_note=best_page["fusion"].evidence.conflict_note if best_page["fusion"].evidence else None,
+        model_probability=best_page["fusion"].evidence.model_probability if best_page["fusion"].evidence else None,
+        model_version=best_page["fusion"].evidence.model_version if best_page["fusion"].evidence else None,
+        operating_threshold=best_page["fusion"].evidence.operating_threshold if best_page["fusion"].evidence else None,
+        top_contributing_signals=best_page["fusion"].evidence.top_contributing_signals if best_page["fusion"].evidence else [],
     )
 
     doc_fusion = FusionResult(
@@ -317,8 +513,22 @@ def _run_forensic_pipeline_pdf(
         stamp=pick_strongest_signal("stamp"),
         splicing=pick_strongest_signal("splicing"),
         content_alteration=pick_strongest_signal("content_alteration"),
-        text_tampering=pick_strongest_signal("text_tampering")
+        text_tampering=pick_strongest_signal("text_tampering"),
+        double_jpeg=pick_strongest_signal("double_jpeg"),
+        photo_replacement=pick_strongest_signal("photo_replacement"),
+        recapture=pick_strongest_signal("recapture"),
+        pdf_forensics=pdf_structure_sig,
     )
+
+    recapture_likelihood = float((doc_signals.recapture.statistics or {}).get("recapture_likelihood", 0.0)) if doc_signals.recapture else 0.0
+    forensic_reliability = best_page["forensic_reliability"]
+    forensic_status = "UNRELIABLE" if forensic_reliability < RELIABILITY_MIN and best_risk_level == "LOW" else "RELIABLE"
+    doc_signals.image_width = orig_w
+    doc_signals.image_height = orig_h
+    doc_signals.image_format = "PDF"
+    doc_signals.forensic_reliability = forensic_reliability
+    doc_signals.semantic_signal_count = semantic_signal_count
+    doc_signals.semantic_high_signal_count = semantic_high_signal_count
 
     return ForensicResult(
         image=ImageInfo(
@@ -343,14 +553,23 @@ def _run_forensic_pipeline_pdf(
         ),
         regions=all_regions,
         signals=doc_signals,
-        fusion=doc_fusion
+        fusion=doc_fusion,
+        forensic_reliability=forensic_reliability,
+        recapture_likelihood=recapture_likelihood,
+        forensic_status=forensic_status,
+        pdf_forensics=pdf_findings,
+        heatmap_overlay_base64=_heatmap_overlay_base64(best_page["orig_rgb"], best_page["regions"], best_page["page_num"]),
     )
 
 def run_forensic_pipeline(
     image_bytes: bytes,
     filename: str = "image.jpg",
     save_debug: bool = False,
-    debug_dir: Optional[str] = None
+    debug_dir: Optional[str] = None,
+    ocr_text: Optional[str] = None,
+    semantic_signal_count: int = 0,
+    semantic_high_signal_count: int = 0,
+    ocr_regions: Optional[list[dict[str, Any]]] = None,
 ) -> ForensicResult:
     """
     Executes forensic tampering analysis on the provided image or PDF bytes.
@@ -364,13 +583,18 @@ def run_forensic_pipeline(
             pdf_bytes=image_bytes,
             filename=filename,
             save_debug=save_debug,
-            debug_dir=debug_dir
+            debug_dir=debug_dir,
+            ocr_text=ocr_text,
+            ocr_regions=ocr_regions,
+            semantic_signal_count=semantic_signal_count,
+            semantic_high_signal_count=semantic_high_signal_count,
         )
 
     # 1. Load and Preprocess Image
     original_rgb, working_rgb, mapper, img_format = load_and_preprocess_image(
         image_bytes=image_bytes,
-        filename=filename
+        filename=filename,
+        max_working_dim=MAX_WORKING_DIM,
     )
 
     # Dimensions
@@ -387,22 +611,35 @@ def run_forensic_pipeline(
 
     # 3. Quality Analysis (Laplacian Variance, brightness, contrast)
     quality_data = calculate_quality_metrics(grayscale)
+    jpeg_quality = estimate_jpeg_quality(image_bytes) if img_format.upper() in {"JPEG", "JPG"} else None
 
-    # 4. Generate Forensic Signals (ELA and Noise active in Phase 3, others remain skeletons)
-    ela_sig = analyze_ela(
-        working_image_rgb=working_rgb,
-        quality=95,
-        coordinate_mapper=mapper,
-        save_debug=save_debug,
-        debug_dir=debug_dir
-    )
-    noise_sig = analyze_noise(
-        working_image_rgb=working_rgb,
-        noise_residual=noise_residual,
-        coordinate_mapper=mapper,
-        save_debug=save_debug,
-        debug_dir=debug_dir
-    )
+    # High-resolution source pixels are analyzed in capped overlapping tiles;
+    # the downscaled image remains the SIFT and display working copy.
+    native_tiles = (orig_h != work_h or orig_w != work_w) and (orig_h * orig_w <= TILE_MAX_PIXELS)
+    if native_tiles:
+        ela_sig = _run_on_native_tiles(
+            original_rgb, "ela", lambda tile: analyze_ela(tile, quality=95, input_jpeg_quality=jpeg_quality)
+        )
+        noise_sig = _run_on_native_tiles(
+            original_rgb, "noise",
+            lambda tile: analyze_noise(tile, noise_residual=generate_representations(tile)["noise_residual"]),
+        )
+    else:
+        ela_sig = analyze_ela(
+            working_image_rgb=working_rgb,
+            quality=95,
+            input_jpeg_quality=jpeg_quality,
+            coordinate_mapper=mapper,
+            save_debug=save_debug,
+            debug_dir=debug_dir
+        )
+        noise_sig = analyze_noise(
+            working_image_rgb=working_rgb,
+            noise_residual=noise_residual,
+            coordinate_mapper=mapper,
+            save_debug=save_debug,
+            debug_dir=debug_dir
+        )
     copymove_sig = analyze_copy_move(
         working_image_rgb=working_rgb,
         coordinate_mapper=mapper,
@@ -413,6 +650,25 @@ def run_forensic_pipeline(
         image_bytes=image_bytes,
         save_debug=save_debug,
         debug_dir=debug_dir
+    )
+    if img_format.upper() in DOUBLE_JPEG_SUPPORTED_FORMATS:
+        double_jpeg_image = original_rgb if original_rgb.shape[0] * original_rgb.shape[1] <= TILE_MAX_PIXELS else working_rgb
+        double_sig = analyze_double_jpeg(
+            working_image_rgb=double_jpeg_image,
+            coordinate_mapper=None if double_jpeg_image is original_rgb else mapper,
+            save_debug=save_debug,
+            debug_dir=debug_dir,
+        )
+    else:
+        double_sig = ForensicSignal(
+            name="double_jpeg", score=0.0, confidence=0.0, available=False,
+            evidence=[{"reason": "Double-JPEG analysis requires a JPEG source image."}],
+        )
+    photo_sig = analyze_photo_replacement(working_rgb, coordinate_mapper=mapper)
+    recapture_sig = analyze_recapture(working_rgb)
+    recapture_likelihood = float((recapture_sig.statistics or {}).get("recapture_likelihood", 0.0))
+    forensic_reliability = estimate_forensic_reliability(
+        orig_w, orig_h, quality_data["blur_detected"], jpeg_quality, recapture_likelihood,
     )
     
     # Stamp detector needs access to all representations and existing signals for cross-checks
@@ -429,33 +685,49 @@ def run_forensic_pipeline(
         save_debug=save_debug,
         debug_dir=debug_dir
     )
-    splicing_sig = analyze_splicing(
-        working_image_rgb=working_rgb,
-        original_image_rgb=original_rgb,
-        coordinate_mapper=mapper,
-        save_debug=save_debug,
-        debug_dir=debug_dir
-    )
-    alteration_sig = analyze_content_alteration(
-        working_image_rgb=working_rgb,
-        grayscale=grayscale,
-        hsv=hsv,
-        lab=lab,
-        noise_residual=noise_residual,
-        coordinate_mapper=mapper,
-        save_debug=save_debug,
-        debug_dir=debug_dir
-    )
-    text_tampering_sig = analyze_text_tampering(
-        working_image_rgb=working_rgb,
-        grayscale=grayscale,
-        hsv=hsv,
-        lab=lab,
-        noise_residual=noise_residual,
-        coordinate_mapper=mapper,
-        save_debug=save_debug,
-        debug_dir=debug_dir
-    )
+    if native_tiles:
+        splicing_sig = _run_on_native_tiles(
+            original_rgb, "splicing", lambda tile: analyze_splicing(tile, original_image_rgb=tile)
+        )
+        alteration_sig = _run_on_native_tiles(
+            original_rgb, "content_alteration",
+            lambda tile: analyze_content_alteration(tile, **generate_representations(tile)),
+        )
+        text_tampering_sig = _run_on_native_tiles(
+            original_rgb, "text_tampering",
+            lambda tile: analyze_text_tampering(tile, **generate_representations(tile)),
+        )
+    else:
+        splicing_sig = analyze_splicing(
+            working_image_rgb=working_rgb,
+            original_image_rgb=original_rgb,
+            coordinate_mapper=mapper,
+            save_debug=save_debug,
+            debug_dir=debug_dir
+        )
+        alteration_sig = analyze_content_alteration(
+            working_image_rgb=working_rgb,
+            grayscale=grayscale,
+            hsv=hsv,
+            lab=lab,
+            noise_residual=noise_residual,
+            coordinate_mapper=mapper,
+            save_debug=save_debug,
+            debug_dir=debug_dir
+        )
+        text_tampering_sig = analyze_text_tampering(
+            working_image_rgb=working_rgb,
+            grayscale=grayscale,
+            hsv=hsv,
+            lab=lab,
+            noise_residual=noise_residual,
+            coordinate_mapper=mapper,
+            save_debug=save_debug,
+            debug_dir=debug_dir
+        )
+
+    ocr_consistency_sig = analyze_ocr_text_consistency(original_rgb, ocr_regions, ocr_text, page=1)
+    text_tampering_sig = _merge_text_signals(text_tampering_sig, ocr_consistency_sig)
 
     # Bundle all signals
     signals = Signals(
@@ -466,7 +738,16 @@ def run_forensic_pipeline(
         stamp=stamp_sig,
         splicing=splicing_sig,
         content_alteration=alteration_sig,
-        text_tampering=text_tampering_sig
+        text_tampering=text_tampering_sig,
+        double_jpeg=double_sig,
+        photo_replacement=photo_sig,
+        recapture=recapture_sig,
+        image_width=orig_w,
+        image_height=orig_h,
+        image_format=img_format,
+        forensic_reliability=forensic_reliability,
+        semantic_signal_count=semantic_signal_count,
+        semantic_high_signal_count=semantic_high_signal_count,
     )
 
     # 5. Phase-7: Unified suspicious region localization
@@ -478,6 +759,8 @@ def run_forensic_pipeline(
         splicing_regions=splicing_sig.regions if (splicing_sig and splicing_sig.available) else [],
         content_alteration_regions=alteration_sig.regions if (alteration_sig and alteration_sig.available) else [],
         text_tampering_regions=text_tampering_sig.regions if (text_tampering_sig and text_tampering_sig.available) else [],
+        double_jpeg_regions=double_sig.regions if (double_sig and double_sig.available) else [],
+        photo_replacement_regions=photo_sig.regions if (photo_sig and photo_sig.available) else [],
         overlap_threshold=0.3,
         working_image_rgb=working_rgb,
         coordinate_mapper=mapper,
@@ -498,6 +781,8 @@ def run_forensic_pipeline(
         cv2.imwrite(os.path.join(debug_dir, "document_processed.jpg"), working_bgr)
         cv2.imwrite(os.path.join(debug_dir, "document_gray.jpg"), grayscale)
         cv2.imwrite(os.path.join(debug_dir, "document_noise_residual.jpg"), noise_residual)
+
+    forensic_status = "UNRELIABLE" if forensic_reliability < RELIABILITY_MIN and fusion_res.risk_level == "LOW" else "RELIABLE"
 
     # Assemble and return results
     return ForensicResult(
@@ -523,7 +808,11 @@ def run_forensic_pipeline(
         ),
         regions=regions,
         signals=signals,
-        fusion=fusion_res
+        fusion=fusion_res,
+        forensic_reliability=forensic_reliability,
+        recapture_likelihood=recapture_likelihood,
+        forensic_status=forensic_status,
+        heatmap_overlay_base64=_heatmap_overlay_base64(original_rgb, regions),
     )
 
 

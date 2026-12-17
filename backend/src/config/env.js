@@ -39,6 +39,7 @@ const envSchema = z.object({
   AI_PROVIDER: z.enum(['heuristic', 'gemini', 'openai', 'mock']).default('heuristic'),
   // Unified AI Backend Service
   AI_SERVICE_URL: z.string().default('http://localhost:8000'),
+  AI_SERVICE_SUBPROCESS_FALLBACK: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   IMAGE_TAMPERING_PYTHON: z.string().optional(),
 
   // Cloudinary Cloud Storage

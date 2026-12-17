@@ -85,7 +85,7 @@ export class TamperingController {
       const result = await tamperingDetectorService.analyzeDirect(
         req.file.buffer,
         req.file.originalname || 'document.png',
-        { saveDebug, debugDir }
+        { saveDebug, debugDir, mimeType: req.file.mimetype }
       );
 
       res.status(200).json({

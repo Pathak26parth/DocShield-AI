@@ -26,6 +26,188 @@ import io
 
 from image_tampering.schemas.forensic import ForensicSignal, SuspiciousRegion
 from image_tampering.forensic.preprocessing import CoordinateMapper
+from image_tampering.forensic.config import (
+    TEXT_NOISE_VOID_MIN_AREA,
+    TEXT_NOISE_VOID_MIN_BRIGHTNESS_DIFF,
+    OCR_CHAR_MIN_REPEAT_COUNT,
+    OCR_CHAR_MAX_WORD_LENGTH,
+    OCR_CHAR_MIN_BOX_DIM,
+    OCR_CHAR_ROBUST_Z_THRESHOLD,
+    OCR_CHAR_MIN_RELATIVE_DEVIATION,
+    OCR_CHAR_MIN_OUTLIER_FEATURES,
+    OCR_CHAR_MEDIUM_SCORE,
+    OCR_CHAR_HIGH_SCORE,
+    OCR_CHAR_MAX_REGIONS,
+    OCR_CHAR_MAX_INPUT_REGIONS,
+    OCR_CHAR_WIDE_GLYPH_WIDTH_FACTOR,
+    OCR_CHAR_NARROW_GLYPH_WIDTH_FACTOR,
+    OCR_CHAR_NORMAL_GLYPH_WIDTH_FACTOR,
+    OCR_CHAR_MAX_SCORE,
+    OCR_CHAR_ANTIALIAS_MIN,
+    OCR_CHAR_ANTIALIAS_MAX,
+    OCR_CHAR_DISTANCE_MASK_SIZE,
+    OCR_CHAR_FEATURE_SCALE_FLOOR,
+    OCR_CHAR_RELATIVE_DEVIATION_FLOOR,
+    OCR_CHAR_SCORE_PER_EXTRA_FEATURE,
+    OCR_CHAR_SCORE_Z_MULTIPLIER,
+    OCR_CHAR_SCORE_Z_CAP,
+    OCR_CHAR_MIN_STROKE_PIXELS,
+    OCR_CHAR_MIN_HEIGHT_PIXELS,
+    MRZ_WIDTH_DENOMINATOR_FLOOR,
+    MRZ_TD3_LINE_LENGTH,
+    MRZ_CANDIDATE_MIN_LENGTH,
+    MRZ_CANDIDATE_MAX_LENGTH,
+    MRZ_FIXED_PITCH_RELATIVE_DEVIATION,
+    MRZ_SPACING_ANOMALY_SCORE,
+)
+
+
+def analyze_ocr_text_consistency(
+    image_rgb: np.ndarray,
+    ocr_regions: Optional[list[dict[str, Any]]] = None,
+    ocr_text: Optional[str] = None,
+    page: int = 1,
+) -> ForensicSignal:
+    """Check repeated OCR characters for stroke/render outliers and TD3 spacing."""
+    if image_rgb is None or image_rgb.size == 0:
+        return ForensicSignal(name="text_tampering", score=0.0, confidence=0.0, available=False)
+    if not ocr_regions and not ocr_text:
+        return ForensicSignal(name="text_tampering", score=0.0, confidence=0.0, available=False)
+    gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+    height, width = gray.shape[:2]
+    char_samples: list[dict[str, Any]] = []
+    for region in (ocr_regions or [])[:OCR_CHAR_MAX_INPUT_REGIONS]:
+        if not isinstance(region, dict) or int(region.get("page") or 1) != page:
+            continue
+        text = "".join(ch for ch in str(region.get("text") or "") if not ch.isspace())
+        if not text or len(text) > OCR_CHAR_MAX_WORD_LENGTH:
+            continue
+        box = region.get("bounding_box") or region.get("bbox") or {}
+        points = box.get("points") if isinstance(box, dict) else None
+        if not points:
+            continue
+        try:
+            xs = [float(point[0]) for point in points]
+            ys = [float(point[1]) for point in points]
+            x0, x1 = max(0, int(min(xs))), min(width, int(max(xs)))
+            y0, y1 = max(0, int(min(ys))), min(height, int(max(ys)))
+        except (TypeError, ValueError, IndexError):
+            continue
+        if x1 - x0 < OCR_CHAR_MIN_BOX_DIM * len(text) or y1 - y0 < OCR_CHAR_MIN_BOX_DIM:
+            continue
+
+        width_weights = np.asarray([
+            OCR_CHAR_WIDE_GLYPH_WIDTH_FACTOR if char in "MW@#%" else OCR_CHAR_NARROW_GLYPH_WIDTH_FACTOR if char in "il1.,'`" else OCR_CHAR_NORMAL_GLYPH_WIDTH_FACTOR
+            for char in text
+        ], dtype=np.float32)
+        segment_widths = width_weights / width_weights.sum() * (x1 - x0)
+        boundaries = np.rint(np.r_[0.0, np.cumsum(segment_widths)]).astype(int) + x0
+        for idx, char in enumerate(text):
+            cx0, cx1 = max(x0, boundaries[idx]), min(x1, boundaries[idx + 1])
+            crop = gray[y0:y1, cx0:cx1]
+            if crop.shape[1] < OCR_CHAR_MIN_BOX_DIM or crop.shape[0] < OCR_CHAR_MIN_BOX_DIM:
+                continue
+            _, ink = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+            ys, xs = np.where(ink > 0)
+            if len(xs) < OCR_CHAR_MIN_STROKE_PIXELS:
+                continue
+            glyph_h = max(OCR_CHAR_MIN_HEIGHT_PIXELS, int(ys.max() - ys.min() + 1))
+            glyph_w = max(OCR_CHAR_MIN_HEIGHT_PIXELS, int(xs.max() - xs.min() + 1))
+            distance = cv2.distanceTransform(ink, cv2.DIST_L2, OCR_CHAR_DISTANCE_MASK_SIZE)
+            stroke = float(np.median(distance[ink > 0]) * 2.0)
+            antialias = float(np.mean((crop > OCR_CHAR_ANTIALIAS_MIN) & (crop < OCR_CHAR_ANTIALIAS_MAX)))
+            components = cv2.connectedComponents((ink > 0).astype(np.uint8), connectivity=8)[0] - 1
+            char_samples.append({
+                "char": char.upper(),
+                "bbox": (cx0, y0, cx1 - cx0, y1 - y0),
+                "stroke_ratio": stroke / max(OCR_CHAR_MIN_HEIGHT_PIXELS, glyph_h),
+                "glyph_height_ratio": glyph_h / max(OCR_CHAR_MIN_HEIGHT_PIXELS, y1 - y0),
+                "baseline_ratio": float(ys.max()) / max(OCR_CHAR_MIN_HEIGHT_PIXELS, y1 - y0),
+                "shape_density": float(np.mean(ink > 0)),
+                "antialias_fraction": antialias,
+                "component_count": float(components),
+            })
+
+    feature_names = ("stroke_ratio", "glyph_height_ratio", "baseline_ratio", "shape_density", "antialias_fraction", "component_count")
+    anomalies: list[dict[str, Any]] = []
+    by_char: dict[str, list[dict[str, Any]]] = {}
+    for sample in char_samples:
+        by_char.setdefault(sample["char"], []).append(sample)
+    for char_samples_for_glyph in by_char.values():
+        if len(char_samples_for_glyph) < OCR_CHAR_MIN_REPEAT_COUNT:
+            continue
+        for sample in char_samples_for_glyph:
+            outlier_count = 0
+            strongest_z = 0.0
+            for feature in feature_names:
+                values = np.asarray([item[feature] for item in char_samples_for_glyph], dtype=np.float32)
+                median = float(np.median(values))
+                mad = float(np.median(np.abs(values - median)))
+                scale = 1.4826 * mad + OCR_CHAR_FEATURE_SCALE_FLOOR
+                deviation = abs(float(sample[feature]) - median)
+                z_score = deviation / scale
+                relative = deviation / (abs(median) + OCR_CHAR_RELATIVE_DEVIATION_FLOOR)
+                if z_score >= OCR_CHAR_ROBUST_Z_THRESHOLD and relative >= OCR_CHAR_MIN_RELATIVE_DEVIATION:
+                    outlier_count += 1
+                    strongest_z = max(strongest_z, z_score)
+            if outlier_count >= OCR_CHAR_MIN_OUTLIER_FEATURES:
+                score = min(OCR_CHAR_MAX_SCORE, OCR_CHAR_MEDIUM_SCORE + OCR_CHAR_SCORE_PER_EXTRA_FEATURE * (outlier_count - 1) + OCR_CHAR_SCORE_Z_MULTIPLIER * min(strongest_z, OCR_CHAR_SCORE_Z_CAP))
+                anomalies.append({"sample": sample, "score": score, "outlier_features": outlier_count})
+
+    regions: list[SuspiciousRegion] = []
+    evidence: list[dict[str, Any]] = []
+    for anomaly in sorted(anomalies, key=lambda item: item["score"], reverse=True)[:OCR_CHAR_MAX_REGIONS]:
+        sample = anomaly["sample"]
+        x, y, box_w, box_h = sample["bbox"]
+        score = float(anomaly["score"])
+        severity = "HIGH" if score >= OCR_CHAR_HIGH_SCORE else "MEDIUM"
+        regions.append(SuspiciousRegion(
+            x=x, y=y, width=box_w, height=box_h, score=score, severity=severity,
+            source="text_tampering",
+            reason=f"OCR character {sample['char']} has {anomaly['outlier_features']} stroke/render outlier features compared with repeated characters.",
+            page=page,
+        ))
+        evidence.append({"code": "OCR_CHARACTER_RENDER_OUTLIER", "character": sample["char"], "score": score, "page": page})
+
+    mrz_lines = []
+    for line in (ocr_text or "").upper().splitlines():
+        normalized = "".join(char for char in line if char.isalnum() or char == "<")
+        if MRZ_CANDIDATE_MIN_LENGTH <= len(normalized) <= MRZ_CANDIDATE_MAX_LENGTH and ("<" in normalized or normalized.startswith("P")):
+            mrz_lines.append((normalized, line))
+    mrz_score = 0.0
+    if len(mrz_lines) >= 2:
+        candidate_lines = mrz_lines[:2]
+        if any(len(normalized) != MRZ_TD3_LINE_LENGTH for normalized, _ in candidate_lines):
+            evidence.append({"code": "MRZ_FIXED_PITCH_LENGTH_ANOMALY", "severity": "MEDIUM", "message": "MRZ-like OCR line does not contain exactly 44 TD3 characters."})
+            mrz_score = MRZ_SPACING_ANOMALY_SCORE
+        widths = []
+        for _, source_line in candidate_lines:
+            for region in ocr_regions or []:
+                if str(region.get("text") or "").strip().upper() == source_line.strip().upper():
+                    box = region.get("bounding_box") or {}
+                    points = box.get("points") if isinstance(box, dict) else None
+                    if points:
+                        try:
+                            widths.append((max(float(point[0]) for point in points) - min(float(point[0]) for point in points)) / MRZ_TD3_LINE_LENGTH)
+                        except (TypeError, ValueError, IndexError):
+                            pass
+                    break
+        if len(widths) >= 2:
+            relative_width_delta = abs(widths[0] - widths[1]) / max(MRZ_WIDTH_DENOMINATOR_FLOOR, float(np.median(widths)))
+            if relative_width_delta > MRZ_FIXED_PITCH_RELATIVE_DEVIATION:
+                evidence.append({"code": "MRZ_FIXED_PITCH_SPACING_ANOMALY", "severity": "MEDIUM", "relative_width_delta": relative_width_delta})
+                mrz_score = max(mrz_score, MRZ_SPACING_ANOMALY_SCORE)
+
+    overall = max([float(item["score"]) for item in anomalies] + [mrz_score], default=0.0)
+    return ForensicSignal(
+        name="text_tampering",
+        score=overall,
+        confidence=0.65 if char_samples or mrz_lines else 0.0,
+        regions=regions,
+        evidence=evidence,
+        available=True,
+        statistics={"ocr_characters_analyzed": float(len(char_samples)), "ocr_character_outliers": float(len(anomalies)), "mrz_like_lines": float(len(mrz_lines))},
+    )
 
 
 # ── False Positive Suppression Helpers ────────────────────────────────────────
@@ -294,7 +476,8 @@ def analyze_text_tampering(
             reasons = []
 
             # 1. Background Noise Void (Inpainting / Erasure on noisy authentic paper)
-            if doc_has_sensor_noise and (noise_void >= 0.50 or (noise_void >= 0.40 and bg_mean_diff >= 3.0)) and feat["raw_bg_std"] < 3.5:
+            noise_void_context = cw * ch >= TEXT_NOISE_VOID_MIN_AREA or bg_mean_diff >= TEXT_NOISE_VOID_MIN_BRIGHTNESS_DIFF
+            if doc_has_sensor_noise and noise_void_context and (noise_void >= 0.50 or (noise_void >= 0.40 and bg_mean_diff >= TEXT_NOISE_VOID_MIN_BRIGHTNESS_DIFF)) and feat["raw_bg_std"] < 3.5:
                 s_void = min(1.0, 0.45 + 0.55 * noise_void)
                 cue_scores.append(s_void)
                 reasons.append(f"Substrate noise void around text (void: {noise_void*100:.0f}%, local bg std: {feat['raw_bg_std']:.2f} vs doc: {doc_bg_noise_std:.2f})")
@@ -324,7 +507,7 @@ def analyze_text_tampering(
                 reasons.append(f"Paste / erasure perimeter boundary step ({feat['border_grad']:.1f})")
 
             # Forensic Corroboration:
-            is_strong_void = (doc_has_sensor_noise and (noise_void >= 0.55 or (noise_void >= 0.45 and bg_mean_diff >= 3.0)) and feat["raw_bg_std"] < 3.2)
+            is_strong_void = (doc_has_sensor_noise and noise_void_context and (noise_void >= 0.55 or (noise_void >= 0.45 and bg_mean_diff >= TEXT_NOISE_VOID_MIN_BRIGHTNESS_DIFF)) and feat["raw_bg_std"] < 3.2)
             is_ela_anomaly = (doc_has_sensor_noise and feat["mean_roi_ela"] >= 14.0 and ela_disparity >= 2.5 and abs(feat["mean_roi_ela"] - neigh_ela) >= 8.0 and cw >= 30 and ch >= 14)
             is_whiteout_patch = (doc_has_sensor_noise and (feat["raw_bg_mean"] - doc_bg_mean) >= 4.0 and cw >= 40 and ch >= 16 and feat["raw_bg_std"] <= doc_bg_noise_std)
             is_corroborated = (len(cue_scores) >= 2 and (noise_void >= 0.40 or bg_mean_diff >= 3.0 or (doc_has_sensor_noise and ela_disparity >= 1.5 and feat["mean_roi_ela"] >= 6.0)))

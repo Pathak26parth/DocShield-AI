@@ -62,6 +62,17 @@ class Signals(BaseModel):
     splicing: Optional[ForensicSignal] = None
     content_alteration: Optional[ForensicSignal] = None
     text_tampering: Optional[ForensicSignal] = None
+    double_jpeg: Optional[ForensicSignal] = None
+    photo_replacement: Optional[ForensicSignal] = None
+    recapture: Optional[ForensicSignal] = None
+    pdf_forensics: Optional[ForensicSignal] = None
+    image_width: int = 0
+    image_height: int = 0
+    image_format: str = "UNKNOWN"
+    forensic_reliability: float = 1.0
+    recapture_likelihood: float = 0.0
+    semantic_signal_count: int = 0
+    semantic_high_signal_count: int = 0
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Phase 8 — Evidence Fusion schemas
@@ -97,6 +108,10 @@ class FusionEvidence(BaseModel):
     detectors_unavailable: List[str]          # failed or not implemented
     conflict_detected: bool                   # mixed-evidence flag
     conflict_note: Optional[str] = None       # explanation of the conflict
+    model_probability: Optional[float] = None
+    model_version: Optional[str] = None
+    operating_threshold: Optional[float] = None
+    top_contributing_signals: List[Dict[str, Any]] = []
 
 class FusionResult(BaseModel):
     score: Optional[float] = None
@@ -111,3 +126,9 @@ class ForensicResult(BaseModel):
     regions: List[SuspiciousRegion] = []
     signals: Signals
     fusion: FusionResult
+    forensic_reliability: float = 1.0
+    forensic_status: str = "RELIABLE"
+    semantic_tamper_signals: List[Dict[str, Any]] = []
+    field_tamper_risk: List[Dict[str, Any]] = []
+    heatmap_overlay_base64: Optional[str] = None
+    pdf_forensics: List[Dict[str, Any]] = []

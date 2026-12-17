@@ -177,6 +177,11 @@ def main():
         "regions": result_dict.get("regions", []),
         "quality": result_dict.get("quality"),
         "image": result_dict.get("image"),
+        "forensic_reliability": result_dict.get("forensic_reliability", 1.0),
+        "forensic_status": result_dict.get("forensic_status", "RELIABLE"),
+        "semantic_tamper_signals": result_dict.get("semantic_tamper_signals", []),
+        "field_tamper_risk": result_dict.get("field_tamper_risk", []),
+        "heatmap_overlay_base64": result_dict.get("heatmap_overlay_base64"),
         "explanations": explanations,
         "pages": pages_data if is_doc_pdf else None,
         "debug": {

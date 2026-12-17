@@ -18,6 +18,7 @@ class OCRRegionSchema(BaseModel):
     text: str
     confidence: float | None = None
     bounding_box: BoundingBoxSchema | None = None
+    page: int = 1
 
 
 class OCRSchema(BaseModel):
@@ -26,6 +27,8 @@ class OCRSchema(BaseModel):
     confidence: float | None = None
     engine_used: str
     warnings: list[str] = []
+    page_count: int = 1
+    page_texts: list[str] = []
 
 
 class ExtractedFieldSchema(BaseModel):
@@ -33,6 +36,7 @@ class ExtractedFieldSchema(BaseModel):
     value: str | None = None
     confidence: float | None = None
     source_text: str | None = None
+    page: int | None = None
 
 
 class FieldCheckSchema(BaseModel):

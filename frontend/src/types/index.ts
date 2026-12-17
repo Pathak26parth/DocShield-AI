@@ -436,6 +436,30 @@ export interface TamperingAnalysis {
     };
     explanations?: string[];
     riskLevel?: string;
+    forensicReliability?: number | null;
+    recaptureLikelihood?: number | null;
+    forensicStatus?: 'RELIABLE' | 'UNRELIABLE' | string;
+    modelProbability?: number | null;
+    fusionModelVersion?: string | null;
+    fusionOperatingThreshold?: number | null;
+    topContributingSignals?: Array<{ signal: string; contribution: number }>;
+    semanticTamperSignals?: Array<{
+      code: string;
+      field?: string;
+      severity: string;
+      score?: number;
+      bbox?: { x: number; y: number; width: number; height: number; page?: number } | null;
+      evidence?: string;
+    }>;
+    fieldTamperRisk?: Array<{
+      field: string;
+      bbox?: { x: number; y: number; width: number; height: number; page?: number } | null;
+      mismatch?: boolean;
+      pixel_signal?: boolean;
+      risk_level?: string;
+    }>;
+    heatmapOverlayBase64?: string | null;
+    pdfForensics?: Array<{ code: string; severity: string; page?: number; message: string }>;
     detectorsAvailable?: string[];
     rawSignals?: Record<string, any>;
     pages?: Array<{

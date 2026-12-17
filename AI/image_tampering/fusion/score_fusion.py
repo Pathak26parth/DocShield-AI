@@ -25,6 +25,17 @@ from image_tampering.fusion.config import (
     REGION_BONUS_PER_STRONG,
     REGION_BONUS_PER_MODERATE,
     REGION_BONUS_SIGNAL_FRAC,
+    ATTACK_SIGNAL_KEYS,
+    SINGLE_SIGNAL_ESCALATION_THRESHOLD,
+    MODERATE_SIGNAL_THRESHOLD,
+    TWO_MODERATE_SIGNAL_HIGH_SCORE,
+    MAX_AWARE_SIGNAL_FRACTION,
+    SAFETY_COPY_MOVE_SIGNAL_THRESHOLD,
+    SAFETY_ATTACK_SIGNAL_THRESHOLD,
+    SAFETY_STAMP_SIGNAL_THRESHOLD,
+    SAFETY_STRONG_SIGNAL_SCORE_FLOOR,
+    SAFETY_ELA_NOISE_SIGNAL_THRESHOLD,
+    SAFETY_ELA_NOISE_SCORE_FLOOR,
 )
 
 
@@ -112,24 +123,70 @@ def compute_overall_score(
         score = max(score, 65.0 + 0.20 * max(ela_score, noise_score))
 
     if score == 0.0:
-        # Baseline clean / uncorroborated document score
-        # Weighted average of passive/contextual detectors (ELA, Noise, Stamp, Metadata)
-        detector_keys = ["ela", "noise", "stamp", "metadata"]
+        # Include every available detector. The maximum-aware floor prevents a
+        # single useful detector from disappearing inside the weighted mean.
+        detector_keys = [key for key in normalised_scores if key != "recapture"]
         avail_keys = [k for k in detector_keys if normalised_scores.get(k) is not None]
         total_w = sum(weights.get(k, 0.15) for k in avail_keys)
         w_sum = sum(weights.get(k, 0.15) * (normalised_scores.get(k) or 0) for k in avail_keys)
         w_avg = w_sum / total_w if total_w > 0 else 0.0
+        strongest_signal = max((normalised_scores.get(k) or 0 for k in avail_keys), default=0)
+        max_aware = max(w_avg, strongest_signal * MAX_AWARE_SIGNAL_FRACTION)
+
+        attack_scores = [normalised_scores.get(k) for k in ATTACK_SIGNAL_KEYS if normalised_scores.get(k) is not None]
+        moderate_hits = [value for value in attack_scores if value >= MODERATE_SIGNAL_THRESHOLD]
+        strong_hit = any(value >= SINGLE_SIGNAL_ESCALATION_THRESHOLD for value in attack_scores)
+        if len(moderate_hits) >= 2:
+            score = max(max_aware, float(TWO_MODERATE_SIGNAL_HIGH_SCORE))
+        elif strong_hit:
+            score = max(max_aware, float(RISK_LEVEL_THRESHOLDS[-2][1]))
+        else:
+            score = max_aware
         
         # Region bonus addition if moderate regions exist without direct attack
-        if len(mod_regions) > 0:
-            score = min(w_avg * 0.40 + 8.0 * len(mod_regions), 35.0)
+        if len(mod_regions) > 0 and not moderate_hits and not strong_hit:
+            score = min(max(score, w_avg * 0.40 + 8.0 * len(mod_regions)), 35.0)
         elif text_score >= 35:
-            score = min(35.0, 20.0 + 0.35 * text_score)
-        else:
-            score = min(w_avg * 0.35, 25.0)
+            score = max(score, min(35.0, 20.0 + 0.35 * text_score))
 
     final_score = int(min(max(score, 0.0), 100.0))
     return final_score
+
+
+def escalation_reasons(normalised_scores: dict[str, Optional[int]]) -> list[str]:
+    """Describe score-floor rules applied to attack-oriented detectors."""
+    values = [normalised_scores.get(key) for key in ATTACK_SIGNAL_KEYS]
+    values = [value for value in values if value is not None]
+    moderate_count = sum(value >= MODERATE_SIGNAL_THRESHOLD for value in values)
+    fired = []
+    if moderate_count >= 2:
+        fired.append(f"Two or more moderate detector hits set a HIGH floor ({TWO_MODERATE_SIGNAL_HIGH_SCORE}).")
+    elif any(value >= SINGLE_SIGNAL_ESCALATION_THRESHOLD for value in values):
+        fired.append(f"A single strong detector hit set a MEDIUM floor ({RISK_LEVEL_THRESHOLDS[-2][1]}).")
+    return fired
+
+
+def compute_safety_escalation_score(normalised_scores: dict[str, Optional[int]]) -> int:
+    """Return only explicit high-confidence hand-written safety floors."""
+    copy_move = normalised_scores.get("copy_move") or 0
+    splicing = normalised_scores.get("splicing") or 0
+    content = normalised_scores.get("content_alteration") or 0
+    text = normalised_scores.get("text_tampering") or 0
+    stamp = normalised_scores.get("stamp") or 0
+    ela = normalised_scores.get("ela") or 0
+    noise = normalised_scores.get("noise") or 0
+    strong_floor = any((
+        copy_move >= SAFETY_COPY_MOVE_SIGNAL_THRESHOLD,
+        splicing >= SAFETY_ATTACK_SIGNAL_THRESHOLD,
+        content >= SAFETY_ATTACK_SIGNAL_THRESHOLD,
+        text >= SAFETY_ATTACK_SIGNAL_THRESHOLD,
+        stamp >= SAFETY_STAMP_SIGNAL_THRESHOLD,
+        ela >= SAFETY_ATTACK_SIGNAL_THRESHOLD,
+    ))
+    score = SAFETY_STRONG_SIGNAL_SCORE_FLOOR if strong_floor else 0
+    if ela >= SAFETY_ELA_NOISE_SIGNAL_THRESHOLD and noise >= SAFETY_ELA_NOISE_SIGNAL_THRESHOLD:
+        score = max(score, SAFETY_ELA_NOISE_SCORE_FLOOR)
+    return score
 
 
 # ── Risk level ────────────────────────────────────────────────────────────────
@@ -154,7 +211,7 @@ def detect_conflict(
     Detect when metadata and image-based detectors strongly disagree.
     Returns (conflict_detected: bool, explanation: str | None).
     """
-    image_keys = ["ela", "noise", "copy_move", "splicing", "content_alteration", "text_tampering", "stamp"]
+    image_keys = ["ela", "noise", "copy_move", "splicing", "content_alteration", "text_tampering", "stamp", "double_jpeg", "photo_replacement", "pdf_forensics"]
     image_scores = [
         normalised_scores[k]
         for k in image_keys

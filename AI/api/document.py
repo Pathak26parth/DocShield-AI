@@ -157,12 +157,15 @@ async def screen_document(
                     text=r.text,
                     confidence=r.confidence,
                     bounding_box=r.bounding_box.model_dump() if r.bounding_box else None,
+                    page=r.page,
                 )
                 for r in ocr_result.regions
             ],
             confidence=ocr_result.confidence,
             engine_used=ocr_result.engine_used,
             warnings=ocr_result.warnings,
+            page_count=max(1, len(ocr_result.page_texts)),
+            page_texts=ocr_result.page_texts,
         ),
         extracted_fields={
             k: ExtractedFieldSchema(
@@ -170,6 +173,7 @@ async def screen_document(
                 value=v.value,
                 confidence=v.confidence,
                 source_text=v.source_text,
+                page=v.page,
             )
             for k, v in extracted_fields.items()
         },

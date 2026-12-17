@@ -1378,11 +1378,13 @@ export const ScannerPage: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-2">
                         <Badge
-                          variant={tampering?.has_tampering_detected ? 'threat' : 'safe'}
+                          variant={tampering?.analysis_metadata?.forensicStatus === 'UNRELIABLE' ? 'warning' : tampering?.has_tampering_detected ? 'threat' : 'safe'}
                           size="sm"
                           dot
                         >
-                          {tampering?.has_tampering_detected ? '🚨 TAMPERED DETECTED' : '✓ NOT TAMPERED'}
+                          {tampering?.analysis_metadata?.forensicStatus === 'UNRELIABLE'
+                            ? '⚠ REVIEW REQUIRED · UNRELIABLE IMAGE'
+                            : tampering?.has_tampering_detected ? '🚨 TAMPERED DETECTED' : '✓ NOT TAMPERED'}
                         </Badge>
                         <Badge
                           variant={
@@ -1400,6 +1402,38 @@ export const ScannerPage: React.FC = () => {
                         </Badge>
                       </div>
                     </div>
+
+                    {tampering?.analysis_metadata?.forensicStatus === 'UNRELIABLE' && (
+                      <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-xs font-mono text-amber-200">
+                        Image reliability is low ({((tampering.analysis_metadata.forensicReliability ?? 0) * 100).toFixed(0)}%). Absence of forensic evidence does not establish authenticity; send this document for manual review.
+                      </div>
+                    )}
+
+                    {tampering?.analysis_metadata?.heatmapOverlayBase64 && (
+                      <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] space-y-2">
+                        <span className="text-[10px] font-bold font-mono uppercase text-[var(--text-3)] block">Forensic Heatmap Overlay</span>
+                        <img
+                          src={tampering.analysis_metadata.heatmapOverlayBase64.startsWith('data:')
+                            ? tampering.analysis_metadata.heatmapOverlayBase64
+                            : `data:image/png;base64,${tampering.analysis_metadata.heatmapOverlayBase64}`}
+                          alt="Forensic heatmap overlay showing localized suspicious regions"
+                          className="max-h-72 max-w-full rounded border border-[var(--border)] object-contain"
+                        />
+                      </div>
+                    )}
+
+                    {tampering?.analysis_metadata?.fieldTamperRisk && tampering.analysis_metadata.fieldTamperRisk.length > 0 && (
+                      <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] space-y-2">
+                        <span className="text-[10px] font-bold font-mono uppercase text-[var(--text-3)] block">Per-Field Tamper Risk</span>
+                        <div className="flex flex-wrap gap-2">
+                          {tampering.analysis_metadata.fieldTamperRisk.map((field, idx) => (
+                            <Badge key={`${field.field}-${idx}`} variant={field.risk_level === 'HIGH' ? 'threat' : field.risk_level === 'MEDIUM' ? 'warning' : 'neutral'} size="sm">
+                              {field.field.replace(/_/g, ' ')}: {field.risk_level || 'LOW'}{field.pixel_signal ? ' · pixel signal' : ''}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* 8 Forensic Detectors Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
@@ -1525,6 +1559,17 @@ export const ScannerPage: React.FC = () => {
                         <ul className="list-disc list-inside space-y-1 text-xs font-mono text-[var(--text-2)]">
                           {tampering.analysis_metadata.explanations.map((exp, i) => (
                             <li key={i}>{exp}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {tampering?.analysis_metadata?.semanticTamperSignals && tampering.analysis_metadata.semanticTamperSignals.length > 0 && (
+                      <div className="p-3 rounded-lg border border-[var(--threat)]/40 bg-[var(--threat)]/10 space-y-1">
+                        <span className="text-[10px] font-bold font-mono uppercase text-[var(--threat)] block">Semantic Tamper Evidence</span>
+                        <ul className="list-disc list-inside space-y-1 text-xs font-mono text-[var(--text-2)]">
+                          {tampering.analysis_metadata.semanticTamperSignals.map((signal, idx) => (
+                            <li key={`${signal.code}-${idx}`}>{signal.evidence || signal.code} ({signal.severity})</li>
                           ))}
                         </ul>
                       </div>

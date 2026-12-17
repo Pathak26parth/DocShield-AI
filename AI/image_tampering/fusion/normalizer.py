@@ -77,7 +77,7 @@ def normalize_signal(signal: Optional[ForensicSignal], detector_key: str) -> dic
 
 # ── Batch normalise all signals ───────────────────────────────────────────────
 
-DETECTOR_KEYS = ["ela", "noise", "copy_move", "splicing", "content_alteration", "text_tampering", "stamp", "metadata"]
+DETECTOR_KEYS = ["ela", "noise", "copy_move", "splicing", "content_alteration", "text_tampering", "stamp", "metadata", "double_jpeg", "photo_replacement", "recapture", "pdf_forensics"]
 
 
 def normalize_all_signals(signals) -> tuple[dict[str, Any], list[str], list[str]]:
@@ -102,6 +102,10 @@ def normalize_all_signals(signals) -> tuple[dict[str, Any], list[str], list[str]
         "text_tampering":     getattr(signals, "text_tampering", None),
         "stamp":              signals.stamp,
         "metadata":           signals.metadata,
+        "double_jpeg":        getattr(signals, "double_jpeg", None),
+        "photo_replacement":  getattr(signals, "photo_replacement", None),
+        "recapture":          getattr(signals, "recapture", None),
+        "pdf_forensics":     getattr(signals, "pdf_forensics", None),
     }
 
     for key, signal in detector_attrs.items():

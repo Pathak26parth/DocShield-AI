@@ -7,6 +7,9 @@ import { documentRepository } from '../../repositories/document.repository.js';
 import { storageService } from '../storage.service.js';
 import { auditService } from '../audit.service.js';
 import { pythonBridgeService } from './pythonBridge.service.js';
+import { aiClient } from '../ai/aiClient.js';
+import { env } from '../../config/env.js';
+import { buildSemanticTamperEvidence } from './semanticTampering.js';
 import { AUDIT_ACTIONS, TAMPERING_CATEGORIES } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
 import logger from '../../utils/logger.js';
@@ -30,6 +33,17 @@ const CATEGORY_MAP = {
 };
 
 export class TamperingDetectorService {
+  async _analyzeBuffer(fileBuffer, originalFilename, options = {}) {
+    const mimeType = options.mimeType || (String(originalFilename).toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+    try {
+      return await aiClient.analyzeTampering(fileBuffer, originalFilename, mimeType, options);
+    } catch (apiErr) {
+      if (!env.AI_SERVICE_SUBPROCESS_FALLBACK) throw apiErr;
+      logger.warn(`[TamperingService] FastAPI unavailable; using configured Python subprocess fallback: ${apiErr.message}`);
+      return pythonBridgeService.analyzeFileBuffer(fileBuffer, originalFilename, options);
+    }
+  }
+
   /**
    * Run comprehensive document tampering forensics via Python forensic engine.
    */
@@ -62,13 +76,25 @@ export class TamperingDetectorService {
 
     const startTime = Date.now();
 
+    const preflightSemanticEvidence = buildSemanticTamperEvidence(
+      extraction?.extracted_fields || {},
+      extraction?.metadata?.ocrRegions || [],
+      [],
+    );
+    const preflightSignals = preflightSemanticEvidence.semanticTamperSignals;
+
     // 3. Execute Real Python Forensic Engine
     let forensicResult;
     try {
-      forensicResult = await pythonBridgeService.analyzeFileBuffer(
+      forensicResult = await this._analyzeBuffer(
         fileBuffer,
         version.original_filename || doc.name || 'document.png',
         {
+          mimeType: version.mime_type,
+          documentText: extraction?.raw_text || '',
+          semanticSignalCount: preflightSignals.length,
+          semanticHighSignalCount: preflightSignals.filter((signal) => signal.severity === 'HIGH').length,
+          ocrRegions: extraction?.metadata?.ocrRegions || [],
           saveDebug: Boolean(options.saveDebug || options.debug),
           debugDir: options.debugDir,
         }
@@ -78,8 +104,33 @@ export class TamperingDetectorService {
       throw bridgeErr;
     }
 
-    const overallTamperingScore = forensicResult.score ?? (forensicResult.fusion?.score || 0.0);
-    const hasTamperingDetected = forensicResult.tampered ?? (overallTamperingScore >= 0.50 || ['HIGH', 'CRITICAL'].includes(forensicResult.risk_level));
+    const semanticEvidence = buildSemanticTamperEvidence(
+      extraction?.extracted_fields || {},
+      extraction?.metadata?.ocrRegions || [],
+      forensicResult.regions || [],
+    );
+    const semanticTamperSignals = [
+      ...(forensicResult.semantic_tamper_signals || forensicResult.semanticTamperSignals || []),
+      ...semanticEvidence.semanticTamperSignals,
+    ];
+    const fieldTamperRisk = [
+      ...(forensicResult.field_tamper_risk || forensicResult.fieldTamperRisk || []),
+      ...semanticEvidence.fieldTamperRisk,
+    ];
+    const baseTamperingScore = forensicResult.score ?? (forensicResult.fusion?.score || 0.0);
+    const semanticScoreFloor = semanticTamperSignals.length
+      ? Math.max(...semanticTamperSignals.map((signal) => Number(signal.score) || 0))
+      : 0;
+    const overallTamperingScore = Math.max(baseTamperingScore, semanticScoreFloor);
+    const baseRiskLevel = forensicResult.risk_level || forensicResult.fusion?.risk_level || forensicResult.fusion?.evidence?.overall_level || 'LOW';
+    const semanticRiskLevel = semanticTamperSignals.some((signal) => signal.severity === 'HIGH')
+      ? 'HIGH'
+      : semanticTamperSignals.length
+        ? 'MEDIUM'
+        : 'LOW';
+    const riskRank = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
+    const riskLevel = (riskRank[semanticRiskLevel] || 0) > (riskRank[baseRiskLevel] || 0) ? semanticRiskLevel : baseRiskLevel;
+    const hasTamperingDetected = forensicResult.tampered ?? (overallTamperingScore >= 0.50 || ['HIGH', 'CRITICAL'].includes(riskLevel));
 
     // 4. Transform regions & signal evidence to database indicators
     const indicators = [];
@@ -167,6 +218,18 @@ export class TamperingDetectorService {
       }
     }
 
+    for (const signal of semanticTamperSignals) {
+      const box = signal.bbox;
+      indicators.push({
+        category: TAMPERING_CATEGORIES.TEXT_ALTERATION,
+        severity: signal.severity || 'MEDIUM',
+        confidence: Number(signal.score) || 0.55,
+        description: signal.evidence || `Semantic tampering evidence in ${signal.field || 'document field'}`,
+        evidence: signal.code || 'semantic_tamper_signal',
+        boundingBox: box ? { ...box, page: 1 } : null,
+      });
+    }
+
     const analysisMetadata = {
       analyzedAt: new Date().toISOString(),
       durationMs: Date.now() - startTime,
@@ -174,8 +237,18 @@ export class TamperingDetectorService {
       mimeType: version.mime_type,
       totalIndicators: indicators.length,
       quality: forensicResult.quality,
+      forensicReliability: forensicResult.forensic_reliability ?? null,
+      recaptureLikelihood: forensicResult.recapture_likelihood ?? null,
+      forensicStatus: forensicResult.forensic_status || 'RELIABLE',
+      modelProbability: forensicResult.fusion?.evidence?.model_probability ?? null,
+      fusionModelVersion: forensicResult.fusion?.evidence?.model_version ?? null,
+      fusionOperatingThreshold: forensicResult.fusion?.evidence?.operating_threshold ?? null,
+      topContributingSignals: forensicResult.fusion?.evidence?.top_contributing_signals || [],
+      semanticTamperSignals,
+      fieldTamperRisk,
+      heatmapOverlayBase64: forensicResult.heatmap_overlay_base64 || null,
       explanations: forensicResult.explanations || forensicResult.fusion?.evidence?.explanations || [],
-      riskLevel: forensicResult.risk_level || forensicResult.fusion?.risk_level || 'LOW',
+      riskLevel,
       detectorsAvailable: forensicResult.fusion?.evidence?.detectors_available || [],
       rawSignals: forensicResult.signals,
       pages: forensicResult.pages || null,
@@ -214,13 +287,13 @@ export class TamperingDetectorService {
       action: AUDIT_ACTIONS.TAMPERING_ANALYSIS_COMPLETED,
       resourceType: 'tampering_analysis',
       resourceId: analysis.id,
-      description: `Forensic tampering analysis completed for document "${doc.name}" v${version.version_number} (${forensicResult.risk_level || 'LOW'}, Score: ${overallTamperingScore})`,
+      description: `Forensic tampering analysis completed for document "${doc.name}" v${version.version_number} (${riskLevel}, Score: ${overallTamperingScore})`,
       metadata: {
         documentId: doc.id,
         versionId: version.id,
         overallTamperingScore,
         hasTamperingDetected,
-        riskLevel: forensicResult.risk_level,
+        riskLevel,
         indicatorsCount: indicators.length,
       },
       ipAddress: reqMeta.ipAddress,
@@ -234,7 +307,7 @@ export class TamperingDetectorService {
    * Run standalone direct tampering analysis on uploaded file buffer.
    */
   async analyzeDirect(fileBuffer, originalFilename, options = {}) {
-    return pythonBridgeService.analyzeFileBuffer(fileBuffer, originalFilename, options);
+    return this._analyzeBuffer(fileBuffer, originalFilename, options);
   }
 
   /**

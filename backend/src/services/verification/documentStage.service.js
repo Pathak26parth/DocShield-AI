@@ -66,9 +66,15 @@ export class DocumentStageService {
       // Extract passport or visa domain fields & MRZ
       let extraDomainFields = {};
       if (doc.document_type === 'PASSPORT' || detectedType === 'PASSPORT' || /passport/i.test(version.original_filename || '')) {
-        extraDomainFields = PassportParser.parse(rawText);
+        const pageTexts = result.ocr?.page_texts?.filter(Boolean) || [rawText];
+        extraDomainFields = pageTexts
+          .map((pageText) => PassportParser.parse(pageText))
+          .sort((left, right) => domainFieldQuality(right) - domainFieldQuality(left))[0] || PassportParser.parse(rawText);
       } else if (doc.document_type === 'VISA' || detectedType === 'VISA' || /visa/i.test(version.original_filename || '')) {
-        extraDomainFields = VisaParser.parse(rawText);
+        const pageTexts = result.ocr?.page_texts?.filter(Boolean) || [rawText];
+        extraDomainFields = pageTexts
+          .map((pageText) => VisaParser.parse(pageText))
+          .sort((left, right) => domainFieldQuality(right) - domainFieldQuality(left))[0] || VisaParser.parse(rawText);
       }
 
       // 3. Persist extraction record to DB so downstream services can access it
@@ -94,9 +100,11 @@ export class DocumentStageService {
           isSupported: isSupported,
         },
         confidenceScore: result.ocr?.confidence || 0.95,
-        pageCount: 1,
+        pageCount: result.ocr?.page_count || result.ocr?.page_texts?.length || 1,
         metadata: {
           engine_used: result.ocr?.engine_used,
+          ocrRegions: result.ocr?.regions || [],
+          pageCount: result.ocr?.page_count || result.ocr?.page_texts?.length || 1,
           validation: result.validation,
           detected_type: detectedType,
           is_supported: isSupported,
@@ -121,6 +129,16 @@ export class DocumentStageService {
       throw AppError.internal(`FastAPI Document Detection Stage failed: ${err.message}`, 'DOCUMENT_DETECTION_FAILED');
     }
   }
+}
+
+function domainFieldQuality(fields = {}) {
+  const values = Object.entries(fields)
+    .filter(([key]) => !['mrzValidation', 'mrz_validation', 'mrzLines', 'mrz_lines', 'passportFormat', 'passport_format'].includes(key))
+    .map(([, field]) => field?.value)
+    .filter((value) => value !== undefined && value !== null && String(value).trim());
+  const mrz = fields.mrzValidation?.value || fields.mrz_validation?.value || fields.mrzValidation || fields.mrz_validation;
+  const checksumBonus = mrz?.isValid ? 10 : 0;
+  return values.length + checksumBonus;
 }
 
 function classifyDocumentType(rawText, filename = '') {

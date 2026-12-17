@@ -9,15 +9,47 @@ validated on a large corpus of tampered documents.
 # ── Detector Weights ─────────────────────────────────────────────────────────
 # Must sum to 1.0 across all detector keys.
 WEIGHTS: dict[str, float] = {
-    "ela":                0.12,  # Error Level Analysis
-    "noise":              0.12,  # Local Noise Analysis
-    "copy_move":          0.18,  # Copy-Move Detection
-    "splicing":           0.18,  # Splicing & Insertion Detection
-    "content_alteration": 0.15,  # Content Alteration & Defacement
-    "text_tampering":     0.15,  # Text Tampering & Modification
-    "stamp":              0.05,  # Stamp Detection
-    "metadata":           0.05,  # Metadata Analysis
+    "ela":                0.09,  # Error Level Analysis
+    "noise":              0.09,  # Local Noise Analysis
+    "copy_move":          0.13,  # Copy-Move Detection
+    "splicing":           0.13,  # Splicing & Insertion Detection
+    "content_alteration": 0.11,  # Content Alteration & Defacement
+    "text_tampering":     0.11,  # Text Tampering & Modification
+    "stamp":              0.03,  # Stamp Detection
+    "metadata":           0.03,  # Metadata Analysis
+    "pdf_forensics":      0.05,  # PDF structure, text layer and embedded image evidence
+    "double_jpeg":        0.08,  # Double quantization and block-grid mismatch
+    "photo_replacement":  0.10,  # Portrait-region consistency
+    "recapture":          0.05,  # Screen recapture / print-scan reliability cue
 }
+
+# ── Max-aware detector fusion and safety escalations ──────────────────────────
+ATTACK_SIGNAL_KEYS: tuple[str, ...] = (
+    "copy_move", "splicing", "content_alteration", "text_tampering",
+    "double_jpeg", "photo_replacement", "pdf_forensics",
+)
+TAMPERING_EVIDENCE_KEYS: tuple[str, ...] = (
+    "ela", "noise", "copy_move", "splicing", "content_alteration",
+    "text_tampering", "stamp", "double_jpeg", "photo_replacement", "pdf_forensics",
+)
+SINGLE_SIGNAL_ESCALATION_THRESHOLD: int = 55
+MODERATE_SIGNAL_THRESHOLD: int = 35
+STAMP_SINGLE_SIGNAL_ESCALATION_THRESHOLD: int = 70
+STAMP_SINGLE_SIGNAL_ESCALATION_SCORE: int = 60
+SAFETY_COPY_MOVE_SIGNAL_THRESHOLD: int = 40
+SAFETY_ATTACK_SIGNAL_THRESHOLD: int = 50
+SAFETY_STAMP_SIGNAL_THRESHOLD: int = 70
+SAFETY_STRONG_SIGNAL_SCORE_FLOOR: int = 80
+SAFETY_ELA_NOISE_SIGNAL_THRESHOLD: int = 45
+SAFETY_ELA_NOISE_SCORE_FLOOR: int = 70
+TWO_MODERATE_SIGNAL_HIGH_SCORE: int = 60
+MAX_AWARE_SIGNAL_FRACTION: float = 0.80
+SINGLE_REGION_STRONG_SCORE: float = 0.78
+SINGLE_REGION_STRONG_SIGNAL_KEYS: tuple[str, ...] = (
+    "copy_move", "splicing", "content_alteration", "text_tampering",
+    "photo_replacement",
+)
+NON_TAMPERING_SIGNAL_KEYS: tuple[str, ...] = ("recapture",)
 
 # ── Region Overlap ───────────────────────────────────────────────────────────
 # IoU threshold: two regions are considered the "same area" when IoU >= this value.
@@ -55,6 +87,7 @@ SCORE_NORMALIZATION_CAPS: dict[str, float] = {
     "text_tampering":     1.0,
     "stamp":              1.0,
     "metadata":           1.0,
+    "pdf_forensics":      1.0,
 }
 
 # ── Conflict Detection ────────────────────────────────────────────────────────

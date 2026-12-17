@@ -46,6 +46,7 @@ class ExtractedField(BaseModel):
     confidence: float | None
     source_text: str | None = None
     source_region: BoundingBox | None = None
+    page: int | None = None
 
     @field_validator("name")
     @classmethod

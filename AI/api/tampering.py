@@ -8,9 +8,10 @@ Routes call into image_tampering.forensic.pipeline.
 """
 from __future__ import annotations
 
+import json
 import traceback
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 
 from image_tampering.schemas.forensic import ForensicResult
 from image_tampering.forensic.pipeline import run_forensic_pipeline
@@ -40,6 +41,10 @@ def tampering_health():
 async def analyze_document(
     file: UploadFile = File(...),
     save_debug: bool = False,
+    ocr_text: str | None = Form(None),
+    semantic_signal_count: int = Form(0),
+    semantic_high_signal_count: int = Form(0),
+    ocr_regions_json: str | None = Form(None),
 ):
     """
     Upload a document image to run comprehensive forensic tampering analysis.
@@ -64,10 +69,20 @@ async def analyze_document(
         )
 
     try:
+        try:
+            parsed_ocr_regions = json.loads(ocr_regions_json) if ocr_regions_json else []
+        except json.JSONDecodeError:
+            parsed_ocr_regions = []
+        if not isinstance(parsed_ocr_regions, list):
+            parsed_ocr_regions = []
         result = run_forensic_pipeline(
             image_bytes=image_bytes,
             filename=file.filename,
             save_debug=save_debug,
+            ocr_text=ocr_text,
+            semantic_signal_count=semantic_signal_count,
+            semantic_high_signal_count=semantic_high_signal_count,
+            ocr_regions=parsed_ocr_regions,
         )
         return result
     except ValueError as ve:

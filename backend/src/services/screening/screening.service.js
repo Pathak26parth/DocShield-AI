@@ -84,6 +84,8 @@ export class ScreeningService {
     const hasWatchlistHit = validationResult?.checks?.watchlistCheck?.status === 'HIT_DETECTED';
     const hasCriticalValidationFailure = validationResult && !validationResult.isValid;
     const hasDocTypeMismatch = validationResult?.findings?.some(f => f.rule === 'DOCUMENT_TYPE_MISMATCH' || f.rule?.includes('MISSING_'));
+    const forensicStatus = tampering?.analysis_metadata?.forensicStatus || tampering?.analysisMetadata?.forensicStatus;
+    const forensicUnreliable = forensicStatus === 'UNRELIABLE';
 
     if (
       riskRecord.riskScore >= 50 ||
@@ -104,11 +106,15 @@ export class ScreeningService {
       }
     } else if (
       riskRecord.riskScore >= 25 ||
-      (faceVerification && faceVerification.status === 'INCONCLUSIVE')
+      (faceVerification && faceVerification.status === 'INCONCLUSIVE') ||
+      forensicUnreliable
     ) {
       verdict = SCREENING_VERDICTS.REVIEW_REQUIRED;
       recommendations.push('Manual screening review required by Border Control Officer.');
       recommendations.push('Request secondary identity documentation or physical biometric re-enrollment.');
+      if (forensicUnreliable) {
+        recommendations.push('Forensic evidence is inconclusive because the image is low quality or recaptured.');
+      }
     } else {
       verdict = SCREENING_VERDICTS.PASSED;
       recommendations.push('Document verified authentic within standard tolerance thresholds.');

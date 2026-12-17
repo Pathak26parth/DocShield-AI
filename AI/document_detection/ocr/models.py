@@ -15,6 +15,7 @@ class TextRegion(BaseModel):
     text: str
     confidence: float | None = None
     bounding_box: BoundingBox | None = None
+    page: int = 1
 
     @field_validator("confidence")
     @classmethod
@@ -29,6 +30,7 @@ class OCRResult(BaseModel):
     confidence: float | None = None
     engine_used: str
     warnings: list[str] = []
+    page_texts: list[str] = []
 
     @field_validator("engine_used")
     @classmethod

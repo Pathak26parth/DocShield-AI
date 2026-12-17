@@ -49,6 +49,8 @@ def localize_suspicious_regions(
     splicing_regions: Optional[List[SuspiciousRegion]] = None,
     content_alteration_regions: Optional[List[SuspiciousRegion]] = None,
     text_tampering_regions: Optional[List[SuspiciousRegion]] = None,
+    double_jpeg_regions: Optional[List[SuspiciousRegion]] = None,
+    photo_replacement_regions: Optional[List[SuspiciousRegion]] = None,
     overlap_threshold: float = 0.3,
     working_image_rgb: Optional[np.ndarray] = None,
     coordinate_mapper: Optional[CoordinateMapper] = None,
@@ -77,6 +79,10 @@ def localize_suspicious_regions(
         all_regions.extend(content_alteration_regions)
     if text_tampering_regions:
         all_regions.extend(text_tampering_regions)
+    if double_jpeg_regions:
+        all_regions.extend(double_jpeg_regions)
+    if photo_replacement_regions:
+        all_regions.extend(photo_replacement_regions)
 
     if not all_regions:
         return []

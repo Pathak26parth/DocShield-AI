@@ -51,6 +51,11 @@ async def lifespan(app: FastAPI):
     """Initialise all heavy resources once at startup; clean up on shutdown."""
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION} [{settings.APP_ENV}]")
 
+    from image_tampering.fusion.model import warm_fusion_model
+    app.state.fusion_model_loaded = warm_fusion_model()
+    if not app.state.fusion_model_loaded:
+        logger.warning("Learned tampering fusion artifact is unavailable; hand-written fusion remains active.")
+
     # ── Document Detection services ───────────────────────────────────────────
     from document_detection.ocr.paddle_engine import PaddleOCREngine
     from document_detection.ocr.extractor import (
@@ -108,6 +113,14 @@ async def lifespan(app: FastAPI):
 
     app.state.ocr_service = ocr_service
     app.state.validation_service = validation_service
+    try:
+        from face.service import get_service
+        app.state.face_service = get_service()
+    except Exception as exc:
+        # Keep the API available when optional biometric weights are absent;
+        # the singleton will retry on the first face request.
+        app.state.face_service = None
+        logger.warning(f"Face models could not be warmed during startup ({type(exc).__name__}).")
     app.state.ready = True
 
     logger.info("Application startup complete — all services ready")
