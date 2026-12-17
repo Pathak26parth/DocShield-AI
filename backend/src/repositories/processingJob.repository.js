@@ -50,7 +50,7 @@ export class ProcessingJobRepository {
 
   async findLatestByDocument(documentId, organizationId, connection = null) {
     let sql = `
-      SELECT id FROM document_processing_jobs
+      SELECT id FROM document_processing_jobs FORCE INDEX (idx_dpj_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
       ORDER BY created_at DESC
       LIMIT 1;

@@ -121,7 +121,7 @@ export class ScreeningRepository {
    */
   async findLatestByDocument(documentId, organizationId, versionId = null) {
     let query = `
-      SELECT id FROM document_screenings
+      SELECT id FROM document_screenings FORCE INDEX (idx_screening_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];

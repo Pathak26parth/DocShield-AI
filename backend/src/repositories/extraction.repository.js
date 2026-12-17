@@ -58,7 +58,7 @@ export class ExtractionRepository {
 
   async findByDocument(documentId, organizationId, versionId = null, connection = null) {
     let sql = `
-      SELECT id FROM document_extractions
+      SELECT id FROM document_extractions FORCE INDEX (idx_dext_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];

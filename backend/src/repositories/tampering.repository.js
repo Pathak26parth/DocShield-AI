@@ -135,7 +135,7 @@ export class TamperingRepository {
    */
   async findLatestByDocument(documentId, organizationId, versionId = null) {
     let query = `
-      SELECT id FROM tampering_analyses
+      SELECT id FROM tampering_analyses FORCE INDEX (idx_tampering_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];

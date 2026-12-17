@@ -69,7 +69,7 @@ export class RiskScoreRepository {
    */
   async findLatestByDocument(documentId, organizationId, versionId = null) {
     let query = `
-      SELECT id FROM document_risk_scores
+      SELECT id FROM document_risk_scores FORCE INDEX (idx_risk_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];

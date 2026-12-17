@@ -114,7 +114,7 @@ export class AnalysisRepository {
 
   async findLatestByDocument(documentId, organizationId, versionId = null, connection = null) {
     let sql = `
-      SELECT id FROM document_analyses
+      SELECT id FROM document_analyses FORCE INDEX (idx_da_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];

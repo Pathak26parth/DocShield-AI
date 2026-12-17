@@ -80,7 +80,7 @@ export class FaceVerificationRepository {
    */
   async findLatestByDocument(documentId, organizationId, versionId = null) {
     let query = `
-      SELECT id FROM face_verifications
+      SELECT id FROM face_verifications FORCE INDEX (idx_face_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];
