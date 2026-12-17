@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSemanticTamperEvidence } from '../src/services/tampering/semanticTampering.js';
+import {
+  buildSemanticTamperEvidence,
+  enrichSemanticEvidenceWithForensicRegions,
+  mergeSemanticTamperSignals,
+} from '../src/services/tampering/semanticTampering.js';
 
 test('visual and MRZ mismatch over a forensic region becomes high risk', () => {
   const result = buildSemanticTamperEvidence({
-    passportNumber: { value: 'AB1234567' },
-    visual_passport_number: { value: 'CD7654321', source_text: 'CD7654321' },
+    passportNumber: { value: 'AB1234567', confidence: 0.98 },
+    visual_passport_number: { value: 'CD7654321', confidence: 0.97, source_text: 'CD7654321' },
   }, [
     { text: 'CD7654321', bounding_box: { points: [[100, 40], [220, 40], [220, 70], [100, 70]] } },
   ], [
@@ -19,8 +23,8 @@ test('visual and MRZ mismatch over a forensic region becomes high risk', () => {
 
 test('failed MRZ checksum alone is represented as medium semantic evidence', () => {
   const result = buildSemanticTamperEvidence({
-    mrzLines: { value: ['P<INDDOE<<JANE<<<<<<<<<<<<<<<<<<<<<<<<<<<<', 'A123456789IND9001011F3001019<<<<<<<<<<<<<<00'] },
-    mrzValidation: { value: { isValid: false } },
+    mrzLines: { value: ['P<INDDOE<<JANE<<<<<<<<<<<<<<<<<<<<<<<<<<<<', 'A123456789IND9001011F3001019<<<<<<<<<<<<<<00'], confidence: 0.98 },
+    mrzValidation: { value: { isValid: false }, confidence: 0.65 },
   });
 
   assert.equal(result.semanticTamperSignals[0].code, 'ICAO_9303_CHECKSUM_FAILURE');
@@ -30,9 +34,38 @@ test('failed MRZ checksum alone is represented as medium semantic evidence', () 
 
 test('OCR confusions do not create a visual versus MRZ mismatch', () => {
   const result = buildSemanticTamperEvidence({
-    passportNumber: { value: 'O12345S8' },
-    visual_passport_number: { value: '01234558' },
+    passportNumber: { value: 'O12345S8', confidence: 0.98 },
+    visual_passport_number: { value: '01234558', confidence: 0.98 },
   });
 
   assert.equal(result.semanticTamperSignals.length, 0);
+});
+
+test('low-confidence OCR mismatch is retained as context but not raised as tampering', () => {
+  const result = buildSemanticTamperEvidence({
+    passportNumber: { value: 'AB1234567', confidence: 0.72 },
+    visual_passport_number: { value: 'CD7654321', confidence: 0.95 },
+  });
+
+  assert.equal(result.semanticTamperSignals.length, 0);
+  assert.equal(result.fieldTamperRisk[0].mismatch, false);
+  assert.equal(result.fieldTamperRisk[0].confidence_sufficient, false);
+});
+
+test('semantic fields are computed once then enriched and deduplicated with pixel evidence', () => {
+  const preflight = buildSemanticTamperEvidence({
+    passportNumber: { value: 'AB1234567', confidence: 0.98 },
+    visual_passport_number: { value: 'CD7654321', confidence: 0.97, source_text: 'CD7654321' },
+  }, [
+    { text: 'CD7654321', bounding_box: { points: [[100, 40], [220, 40], [220, 70], [100, 70]] } },
+  ]);
+  const enriched = enrichSemanticEvidenceWithForensicRegions(preflight, [
+    { x: 110, y: 45, width: 80, height: 18, source: 'text_tampering' },
+  ]);
+  const merged = mergeSemanticTamperSignals(preflight.semanticTamperSignals, enriched.semanticTamperSignals);
+
+  assert.equal(enriched.semanticTamperSignals[0].severity, 'HIGH');
+  assert.equal(enriched.semanticTamperSignals[0].score, 0.75);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].pixel_signal_over_field, true);
 });

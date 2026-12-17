@@ -9,7 +9,11 @@ import { auditService } from '../audit.service.js';
 import { pythonBridgeService } from './pythonBridge.service.js';
 import { aiClient } from '../ai/aiClient.js';
 import { env } from '../../config/env.js';
-import { buildSemanticTamperEvidence } from './semanticTampering.js';
+import {
+  buildSemanticTamperEvidence,
+  enrichSemanticEvidenceWithForensicRegions,
+  mergeSemanticTamperSignals,
+} from './semanticTampering.js';
 import { resolveTamperingOutcome } from './tamperingOutcome.js';
 import { AUDIT_ACTIONS, TAMPERING_CATEGORIES } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
@@ -105,19 +109,18 @@ export class TamperingDetectorService {
       throw bridgeErr;
     }
 
-    const semanticEvidence = buildSemanticTamperEvidence(
-      extraction?.extracted_fields || {},
-      extraction?.metadata?.ocrRegions || [],
+    const semanticEvidence = enrichSemanticEvidenceWithForensicRegions(
+      preflightSemanticEvidence,
       forensicResult.regions || [],
     );
-    const semanticTamperSignals = [
-      ...(forensicResult.semantic_tamper_signals || forensicResult.semanticTamperSignals || []),
-      ...semanticEvidence.semanticTamperSignals,
-    ];
-    const fieldTamperRisk = [
+    const semanticTamperSignals = mergeSemanticTamperSignals(
+      forensicResult.semantic_tamper_signals || forensicResult.semanticTamperSignals || [],
+      semanticEvidence.semanticTamperSignals,
+    );
+    const fieldTamperRisk = [...new Map([
       ...(forensicResult.field_tamper_risk || forensicResult.fieldTamperRisk || []),
       ...semanticEvidence.fieldTamperRisk,
-    ];
+    ].map((risk) => [risk.field, risk])).values()];
     const baseTamperingScore = forensicResult.score ?? (forensicResult.fusion?.score || 0.0);
     const semanticScoreFloor = semanticTamperSignals.length
       ? Math.max(...semanticTamperSignals.map((signal) => Number(signal.score) || 0))
