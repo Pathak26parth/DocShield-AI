@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from functools import lru_cache
 from typing import Any
@@ -21,10 +22,17 @@ def load_fusion_model() -> dict[str, Any] | None:
         model = load_fusion_calibration()
         if model.get("calibration_status") != "calibrated" or model.get("dataset_kind") not in {"real", "mixed"}:
             return None
+        thresholds = model.get("outcome_thresholds")
+        if not isinstance(thresholds, dict):
+            return None
+        suspicious = float(thresholds["suspicious"])
+        tampered = float(thresholds["tampered"])
+        if not all(math.isfinite(value) for value in (suspicious, tampered)) or not 0 <= suspicious <= tampered:
+            return None
         if model.get("feature_names") != list(FEATURE_NAMES):
             return None
         return model
-    except (OSError, json.JSONDecodeError, TypeError):
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
 
 

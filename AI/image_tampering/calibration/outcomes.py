@@ -29,6 +29,7 @@ def classify_tampering_outcome(
     thresholds = calibration.get("outcome_thresholds")
     if (
         calibration.get("calibration_status") == "calibrated"
+        and calibration.get("dataset_kind") in {"real", "mixed"}
         and isinstance(thresholds, dict)
         and probability is not None
     ):
@@ -38,7 +39,7 @@ def classify_tampering_outcome(
             probability = float(probability)
         except (KeyError, TypeError, ValueError):
             suspicious = tampered = probability = math.nan
-        if all(math.isfinite(value) for value in (suspicious, tampered, probability)) and 0 <= suspicious <= tampered <= 1:
+        if all(math.isfinite(value) for value in (suspicious, tampered, probability)) and 0 <= suspicious <= tampered and 0 <= probability <= 1:
             if probability >= tampered:
                 return "TAMPERED", f"calibrated_fusion:{calibration.get('version', 'unknown')}"
             if probability >= suspicious:

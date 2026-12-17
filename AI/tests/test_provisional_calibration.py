@@ -1,9 +1,14 @@
+import numpy as np
+import csv
+import json
+
 from image_tampering.calibration.loader import (
     informational_only_detectors,
     load_detector_calibration,
 )
 from image_tampering.calibration.outcomes import classify_tampering_outcome
 from image_tampering.fusion.model import load_fusion_model
+from image_tampering.tools.train_fusion import _operating_threshold, train as train_fusion
 from image_tampering.fusion.model_features import extract_feature_vector
 from image_tampering.fusion.normalizer import normalize_signal
 from image_tampering.fusion.region_fusion import build_fused_regions
@@ -53,3 +58,59 @@ def test_uncalibrated_pipeline_never_calls_high_hand_rule_tampered():
     assert classify_tampering_outcome({"risk_level": "LOW"}, "RELIABLE")[0] == "GENUINE"
     assert classify_tampering_outcome({"risk_level": "HIGH"}, "UNRELIABLE")[0] == "INCONCLUSIVE"
     assert classify_tampering_outcome({"risk_level": "LOW"}, "RELIABLE", 1)[0] == "SUSPICIOUS"
+
+
+def test_synthetic_artifact_cannot_activate_calibrated_outcome(monkeypatch):
+    import image_tampering.calibration.outcomes as outcomes
+
+    monkeypatch.setattr(outcomes, "load_fusion_calibration", lambda: {
+        "version": "synthetic-test",
+        "calibration_status": "calibrated",
+        "dataset_kind": "synthetic",
+        "outcome_thresholds": {"suspicious": 0.2, "tampered": 0.8},
+    })
+    outcome, source = outcomes.classify_tampering_outcome(
+        {"risk_level": "LOW", "evidence": {"model_probability": 0.99}}, "RELIABLE"
+    )
+    assert outcome == "GENUINE"
+    assert source == "hand_rule_fallback"
+
+
+def test_operating_threshold_uses_requested_genuine_fpr():
+    probabilities = np.asarray([0.1, 0.3, 0.8, 0.9])
+    labels = np.asarray([0, 0, 1, 1])
+    assert _operating_threshold(probabilities, labels, 0.02) == 0.8
+    assert _operating_threshold(probabilities, labels, 0.50) == 0.3
+    assert _operating_threshold(probabilities, labels[:0], 0.02) is None
+
+
+def test_synthetic_only_training_exports_no_active_cutoffs(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    rows = []
+    predictions = {}
+    for split, sources in (("train", ("train_a", "train_b", "train_c")), ("val", ("val_a", "val_b"))):
+        for source in sources:
+            for label in (0, 1):
+                name = f"{source}_{label}.png"
+                rows.append({
+                    "file": name,
+                    "source_doc": source,
+                    "is_tampered": str(label),
+                    "split": split,
+                    "dataset_kind": "synthetic",
+                })
+                predictions[name] = {"features": {"synthetic_signal": float(label)}}
+    with (data_dir / "labels.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+    predictions_path = tmp_path / "predictions.json"
+    predictions_path.write_text(json.dumps(predictions), encoding="utf-8")
+
+    model = train_fusion(data_dir, predictions_path, tmp_path / "fusion.json")
+
+    assert model["calibration_status"] == "uncalibrated"
+    assert model["dataset_kind"] == "synthetic"
+    assert model["outcome_thresholds"] == {"suspicious": None, "tampered": None}
+    assert model["training"]["synthetic_sample_weight"] == 0.2
