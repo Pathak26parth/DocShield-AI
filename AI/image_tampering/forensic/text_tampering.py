@@ -39,9 +39,8 @@ from image_tampering.forensic.config import (
     OCR_CHAR_HIGH_SCORE,
     OCR_CHAR_MAX_REGIONS,
     OCR_CHAR_MAX_INPUT_REGIONS,
-    OCR_CHAR_WIDE_GLYPH_WIDTH_FACTOR,
-    OCR_CHAR_NARROW_GLYPH_WIDTH_FACTOR,
-    OCR_CHAR_NORMAL_GLYPH_WIDTH_FACTOR,
+    OCR_CHAR_MAX_FONT_HEIGHT_RELATIVE_DEVIATION,
+    OCR_CHAR_REQUIRE_SINGLE_CHARACTER_REGIONS,
     OCR_CHAR_MAX_SCORE,
     OCR_CHAR_ANTIALIAS_MIN,
     OCR_CHAR_ANTIALIAS_MAX,
@@ -76,11 +75,18 @@ def analyze_ocr_text_consistency(
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
     height, width = gray.shape[:2]
     char_samples: list[dict[str, Any]] = []
+    font_group_heights: list[list[int]] = []
     for region in (ocr_regions or [])[:OCR_CHAR_MAX_INPUT_REGIONS]:
         if not isinstance(region, dict) or int(region.get("page") or 1) != page:
             continue
         text = "".join(ch for ch in str(region.get("text") or "") if not ch.isspace())
         if not text or len(text) > OCR_CHAR_MAX_WORD_LENGTH:
+            continue
+        # OCR engines in this project return word boxes. Evenly slicing those
+        # boxes into glyphs invents character boundaries and labels normal font
+        # and spacing differences as rendering anomalies. Analyze glyphs only
+        # when the OCR box itself identifies one character.
+        if OCR_CHAR_REQUIRE_SINGLE_CHARACTER_REGIONS and len(text) != 1:
             continue
         box = region.get("bounding_box") or region.get("bbox") or {}
         points = box.get("points") if isinstance(box, dict) else None
@@ -96,14 +102,19 @@ def analyze_ocr_text_consistency(
         if x1 - x0 < OCR_CHAR_MIN_BOX_DIM * len(text) or y1 - y0 < OCR_CHAR_MIN_BOX_DIM:
             continue
 
-        width_weights = np.asarray([
-            OCR_CHAR_WIDE_GLYPH_WIDTH_FACTOR if char in "MW@#%" else OCR_CHAR_NARROW_GLYPH_WIDTH_FACTOR if char in "il1.,'`" else OCR_CHAR_NORMAL_GLYPH_WIDTH_FACTOR
-            for char in text
-        ], dtype=np.float32)
-        segment_widths = width_weights / width_weights.sum() * (x1 - x0)
-        boundaries = np.rint(np.r_[0.0, np.cumsum(segment_widths)]).astype(int) + x0
+        region_height = y1 - y0
+        font_group = next((
+            group_index for group_index, heights in enumerate(font_group_heights)
+            if abs(region_height - float(np.median(heights)))
+            / max(float(np.median(heights)), 1.0) <= OCR_CHAR_MAX_FONT_HEIGHT_RELATIVE_DEVIATION
+        ), None)
+        if font_group is None:
+            font_group = len(font_group_heights)
+            font_group_heights.append([])
+        font_group_heights[font_group].append(region_height)
+
         for idx, char in enumerate(text):
-            cx0, cx1 = max(x0, boundaries[idx]), min(x1, boundaries[idx + 1])
+            cx0, cx1 = x0, x1
             crop = gray[y0:y1, cx0:cx1]
             if crop.shape[1] < OCR_CHAR_MIN_BOX_DIM or crop.shape[0] < OCR_CHAR_MIN_BOX_DIM:
                 continue
@@ -119,6 +130,7 @@ def analyze_ocr_text_consistency(
             components = cv2.connectedComponents((ink > 0).astype(np.uint8), connectivity=8)[0] - 1
             char_samples.append({
                 "char": char.upper(),
+                "font_group": font_group,
                 "bbox": (cx0, y0, cx1 - cx0, y1 - y0),
                 "stroke_ratio": stroke / max(OCR_CHAR_MIN_HEIGHT_PIXELS, glyph_h),
                 "glyph_height_ratio": glyph_h / max(OCR_CHAR_MIN_HEIGHT_PIXELS, y1 - y0),
@@ -130,9 +142,9 @@ def analyze_ocr_text_consistency(
 
     feature_names = ("stroke_ratio", "glyph_height_ratio", "baseline_ratio", "shape_density", "antialias_fraction", "component_count")
     anomalies: list[dict[str, Any]] = []
-    by_char: dict[str, list[dict[str, Any]]] = {}
+    by_char: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for sample in char_samples:
-        by_char.setdefault(sample["char"], []).append(sample)
+        by_char.setdefault((sample["char"], sample["font_group"]), []).append(sample)
     for char_samples_for_glyph in by_char.values():
         if len(char_samples_for_glyph) < OCR_CHAR_MIN_REPEAT_COUNT:
             continue

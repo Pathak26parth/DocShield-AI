@@ -29,6 +29,7 @@ from image_tampering.fusion.config import (
     SINGLE_SIGNAL_ESCALATION_THRESHOLD,
     MODERATE_SIGNAL_THRESHOLD,
     TWO_MODERATE_SIGNAL_HIGH_SCORE,
+    MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH,
     MAX_AWARE_SIGNAL_FRACTION,
     SAFETY_COPY_MOVE_SIGNAL_THRESHOLD,
     SAFETY_ATTACK_SIGNAL_THRESHOLD,
@@ -36,6 +37,7 @@ from image_tampering.fusion.config import (
     SAFETY_STRONG_SIGNAL_SCORE_FLOOR,
     SAFETY_ELA_NOISE_SIGNAL_THRESHOLD,
     SAFETY_ELA_NOISE_SCORE_FLOOR,
+    STAMP_SINGLE_SIGNAL_ESCALATION_SCORE,
 )
 
 
@@ -100,21 +102,39 @@ def compute_overall_score(
 
     score = 0.0
 
-    # 1. Direct positive attack indicators (Active forgery evidence)
-    if cm_score >= 40:
-        score = max(score, 72.0 + 0.26 * cm_score)
-    if splicing_score >= 50:
-        score = max(score, 68.0 + 0.28 * splicing_score)
-    if alt_score >= 50:
-        score = max(score, 68.0 + 0.28 * alt_score)
-    if text_score >= 50:
-        score = max(score, 68.0 + 0.28 * text_score)
-    if stamp_score >= 70:
-        score = max(score, 68.0 + 0.28 * stamp_score)
-    if ela_score >= 50:
-        score = max(score, 68.0 + 0.28 * ela_score)
-    if (ela_score >= 45 and noise_score >= 45):
-        score = max(score, 70.0 + 0.25 * max(ela_score, noise_score))
+    # A single detector can establish a MEDIUM review signal, but it cannot
+    # declare a document HIGH/CRITICAL by itself. Stronger decisions require
+    # independent corroboration or a high-confidence localized region.
+    attack_scores = [
+        normalised_scores.get(key)
+        for key in ATTACK_SIGNAL_KEYS
+        if normalised_scores.get(key) is not None
+    ]
+    moderate_attack_keys = [
+        key for key in ATTACK_SIGNAL_KEYS
+        if (normalised_scores.get(key) or 0) >= MODERATE_SIGNAL_THRESHOLD
+    ]
+    localized_attack_keys = {
+        signal.lower()
+        for region in (fused_regions or [])
+        for signal in (getattr(region, "supporting_signals", None) or [])
+    }
+    localized_moderate_hits = [key for key in moderate_attack_keys if key in localized_attack_keys]
+    strong_attack_hit = any(value >= SINGLE_SIGNAL_ESCALATION_THRESHOLD for value in attack_scores)
+    medium_floor = RISK_LEVEL_THRESHOLDS[-2][1]
+    if len(localized_moderate_hits) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
+        score = max(score, TWO_MODERATE_SIGNAL_HIGH_SCORE)
+    elif len(moderate_attack_keys) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
+        score = max(score, medium_floor)
+    elif strong_attack_hit or cm_score >= SAFETY_COPY_MOVE_SIGNAL_THRESHOLD or ela_score >= SAFETY_ATTACK_SIGNAL_THRESHOLD:
+        score = max(score, medium_floor)
+
+    # Keep the explicitly configured high-confidence stamp rule and require
+    # both ELA and noise evidence before assigning a HIGH floor.
+    if stamp_score >= SAFETY_STAMP_SIGNAL_THRESHOLD:
+        score = max(score, STAMP_SINGLE_SIGNAL_ESCALATION_SCORE)
+    if ela_score >= SAFETY_ELA_NOISE_SIGNAL_THRESHOLD and noise_score >= SAFETY_ELA_NOISE_SIGNAL_THRESHOLD:
+        score = max(score, SAFETY_ELA_NOISE_SCORE_FLOOR)
     if metadata_score >= 50:
         score = max(score, min(55.0, 50.0 + 0.10 * (metadata_score - 50)))
     if len(strong_regions) > 0:
@@ -134,17 +154,28 @@ def compute_overall_score(
         max_aware = max(w_avg, strongest_signal * MAX_AWARE_SIGNAL_FRACTION)
 
         attack_scores = [normalised_scores.get(k) for k in ATTACK_SIGNAL_KEYS if normalised_scores.get(k) is not None]
-        moderate_hits = [value for value in attack_scores if value >= MODERATE_SIGNAL_THRESHOLD]
+        moderate_keys = [
+            key for key in ATTACK_SIGNAL_KEYS
+            if (normalised_scores.get(key) or 0) >= MODERATE_SIGNAL_THRESHOLD
+        ]
+        localized_keys = {
+            signal.lower()
+            for region in (fused_regions or [])
+            for signal in (getattr(region, "supporting_signals", None) or [])
+        }
+        localized_moderate_hits = [key for key in moderate_keys if key in localized_keys]
         strong_hit = any(value >= SINGLE_SIGNAL_ESCALATION_THRESHOLD for value in attack_scores)
-        if len(moderate_hits) >= 2:
+        if len(localized_moderate_hits) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
             score = max(max_aware, float(TWO_MODERATE_SIGNAL_HIGH_SCORE))
+        elif len(moderate_keys) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
+            score = max(max_aware, float(RISK_LEVEL_THRESHOLDS[-2][1]))
         elif strong_hit:
             score = max(max_aware, float(RISK_LEVEL_THRESHOLDS[-2][1]))
         else:
             score = max_aware
         
         # Region bonus addition if moderate regions exist without direct attack
-        if len(mod_regions) > 0 and not moderate_hits and not strong_hit:
+        if len(mod_regions) > 0 and not moderate_keys and not strong_hit:
             score = min(max(score, w_avg * 0.40 + 8.0 * len(mod_regions)), 35.0)
         elif text_score >= 35:
             score = max(score, min(35.0, 20.0 + 0.35 * text_score))

@@ -97,6 +97,7 @@ Detector weights in `fusion/config.py` are: ELA 0.09, noise 0.09, copy-move 0.13
 - The synthetic test set has only two source documents and only two examples per cell. One source is 50×50; neither exercises >1920-pixel tiling. OCR/MRZ semantic inputs are absent from this benchmark, so per-character and semantic paths are not measured here.
 - The local InsightFace `buffalo_s` weights could not initialize because access to `/Users/parth/.insightface` was denied; portrait checks used the available fallback. API end-to-end latency was not measured.
 - The backend DB-backed risk/screening/tampering integration tests could not connect to local MySQL (`EPERM` on localhost:3306). FastAPI suite: 189 passed, 12 skipped; the missing-fixture regression is one skip. Semantic Node tests: 3 passed. Frontend production build and `git diff --check` passed.
+- Follow-up on 2026-12-18: local MySQL was reachable, migration 029 applied, and the backend health check reported a connected database. The earlier `EPERM` note describes the previous sandboxed test run.
 
 ## Changed and added configuration constants
 
@@ -170,6 +171,14 @@ The complete tracked/untracked file list for this task is:
 - `AI/tests/test_tampering_recapture.py`
 - `AI/tests/test_tampering_text_consistency.py`
 - `backend/.env.example`
+- `backend/src/database/migrations/029_add_latest_lookup_indexes.sql`
+- `backend/src/repositories/analysis.repository.js`
+- `backend/src/repositories/extraction.repository.js`
+- `backend/src/repositories/faceVerification.repository.js`
+- `backend/src/repositories/processingJob.repository.js`
+- `backend/src/repositories/riskScore.repository.js`
+- `backend/src/repositories/screening.repository.js`
+- `backend/src/repositories/tampering.repository.js`
 - `backend/src/config/env.js`
 - `backend/src/config/semanticTampering.config.js`
 - `backend/src/controllers/tampering.controller.js`

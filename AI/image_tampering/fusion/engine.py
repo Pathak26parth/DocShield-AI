@@ -40,6 +40,7 @@ from image_tampering.fusion.config import (
     REGION_IOU_THRESHOLD,
     NON_TAMPERING_SIGNAL_KEYS,
     ATTACK_SIGNAL_KEYS,
+    MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH,
     SINGLE_SIGNAL_ESCALATION_THRESHOLD,
     MODERATE_SIGNAL_THRESHOLD,
     TAMPERING_EVIDENCE_KEYS,
@@ -207,13 +208,25 @@ def fuse(
         if strong_signal_count >= FUSION_MULTI_STRONG_SIGNAL_COUNT:
             safety_floor = max(safety_floor, FUSION_MULTI_STRONG_SIGNAL_FLOOR)
             explanations.append("Three independent strong detector hits set the configured HIGH safety floor.")
-        attack_scores = [scoring_scores.get(key) for key in ATTACK_SIGNAL_KEYS]
-        attack_scores = [value for value in attack_scores if value is not None]
-        moderate_hits = [value for value in attack_scores if value >= MODERATE_SIGNAL_THRESHOLD]
-        if len(moderate_hits) >= 2:
+        moderate_attack_keys = [
+            key for key in ATTACK_SIGNAL_KEYS
+            if (scoring_scores.get(key) or 0) >= MODERATE_SIGNAL_THRESHOLD
+        ]
+        localized_attack_keys = {
+            key for key in moderate_attack_keys
+            if raw_signal_regions_map.get(key)
+        }
+        if len(localized_attack_keys) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
             safety_floor = max(safety_floor, FUSION_HIGH_SCORE)
-            explanations.append(f"Two or more moderate detector hits set a HIGH floor ({FUSION_HIGH_SCORE}).")
-        elif any(value >= SINGLE_SIGNAL_ESCALATION_THRESHOLD for value in attack_scores):
+            explanations.append(f"Two or more localized moderate detector hits set a HIGH floor ({FUSION_HIGH_SCORE}).")
+        elif len(moderate_attack_keys) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
+            safety_floor = max(safety_floor, FUSION_MEDIUM_SCORE)
+            model_score = min(model_score, FUSION_HIGH_SCORE - 1)
+            explanations.append("Multiple moderate detector scores lacked localized evidence; the result is capped below HIGH for review.")
+        elif any(
+            (scoring_scores.get(key) or 0) >= SINGLE_SIGNAL_ESCALATION_THRESHOLD
+            for key in ATTACK_SIGNAL_KEYS
+        ):
             safety_floor = max(safety_floor, FUSION_MEDIUM_SCORE)
             explanations.append(f"A single strong detector hit set a MEDIUM floor ({FUSION_MEDIUM_SCORE}).")
         if (scoring_scores.get("stamp") or 0) >= STAMP_SINGLE_SIGNAL_ESCALATION_THRESHOLD:

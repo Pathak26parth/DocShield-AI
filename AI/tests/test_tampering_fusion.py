@@ -24,7 +24,7 @@ from image_tampering.schemas.forensic import (
 from image_tampering.fusion.engine import fuse
 from image_tampering.fusion.region_fusion import compute_iou, get_evidence_strength
 from image_tampering.fusion.score_fusion import (
-    compute_overall_score, risk_level_from_score, detect_conflict
+    compute_overall_score, compute_safety_escalation_score, risk_level_from_score, detect_conflict
 )
 from image_tampering.fusion.normalizer import normalize_score, normalize_signal
 
@@ -199,15 +199,43 @@ def test_single_strong_attack_signal_reaches_medium():
     assert any("single strong detector hit" in item.lower() for item in result.explanations)
 
 
+def test_single_high_ela_or_text_hit_does_not_create_critical_floor():
+    # Regression: clean scans were reaching 80/100 from one noisy ELA/text score.
+    for scores in (
+        {"ela": 94, "text_tampering": 0},
+        {"ela": 0, "text_tampering": 79},
+        {"ela": 94, "text_tampering": 79},
+    ):
+        assert compute_safety_escalation_score(scores) == 35
+        assert compute_overall_score(scores, region_bonus_score=0) == 35
+
+
+def test_ela_and_noise_corroboration_keeps_high_floor():
+    scores = {"ela": 60, "noise": 50}
+    assert compute_safety_escalation_score(scores) == 60
+
+
 def test_two_moderate_attack_signals_reach_high():
+    region = _region(100, 100, 80, 40, score=0.50, source="copy_move+text_tampering")
     signals = _signals(
-        copy_move=_signal("copy_move", 0.36),
-        text_tampering=_signal("text_tampering", 0.37),
+        copy_move=_signal("copy_move", 0.36, regions=[_region(100, 100, 80, 40, score=0.36, source="copy_move")]),
+        text_tampering=_signal("text_tampering", 0.37, regions=[_region(100, 100, 80, 40, score=0.37, source="text_tampering")]),
     )
-    result = fuse(signals, localised_regions=[])
+    result = fuse(signals, localised_regions=[region])
     assert result.overall_score >= 60
     assert result.overall_level in ("HIGH", "CRITICAL")
-    assert any("two or more moderate" in item.lower() for item in result.explanations)
+    assert any("two or more localized moderate" in item.lower() for item in result.explanations)
+
+
+def test_two_moderate_attack_scores_without_regions_stay_below_high():
+    signals = _signals(
+        splicing=_signal("splicing", 0.85),
+        text_tampering=_signal("text_tampering", 0.87),
+    )
+    result = fuse(signals, localised_regions=[])
+    assert result.overall_score < 60
+    assert result.overall_level in ("LOW", "MEDIUM")
+    assert any("lacked localized evidence" in item.lower() for item in result.explanations)
 
 
 def test_one_high_confidence_region_is_strong():

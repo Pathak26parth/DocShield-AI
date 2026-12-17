@@ -77,7 +77,7 @@ export class ProcessingJobRepository {
 
   async listByDocument(documentId, organizationId, connection = null) {
     let sql = `
-      SELECT * FROM document_processing_jobs
+      SELECT * FROM document_processing_jobs FORCE INDEX (idx_dpj_doc_org_created)
       WHERE document_id = ? AND organization_id = ?
       ORDER BY created_at DESC;
     `;

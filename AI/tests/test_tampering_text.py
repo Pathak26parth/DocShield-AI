@@ -16,7 +16,7 @@ import pytest
 from PIL import Image
 import io
 
-from image_tampering.forensic.text_tampering import analyze_text_tampering
+from image_tampering.forensic.text_tampering import analyze_ocr_text_consistency, analyze_text_tampering
 from image_tampering.forensic.pipeline import run_forensic_pipeline
 from image_tampering.forensic.representations import generate_representations
 from image_tampering.forensic.preprocessing import load_and_preprocess_image
@@ -51,6 +51,41 @@ def test_clean_scanned_document_text_tampering_low():
     assert result.signals.text_tampering.available is True
     assert result.signals.text_tampering.score < 0.30, f"Expected clean doc text tampering < 0.30, got {result.signals.text_tampering.score}"
     assert result.fusion.risk_level == "LOW"
+
+
+def test_clean_ocr_character_comparison_groups_different_font_sizes():
+    """A legitimate large heading must not be compared with smaller body text."""
+    canvas = np.full((520, 900, 3), 245, dtype=np.uint8)
+    regions = []
+    lines = [
+        ("PASSPORT", 0.95, 2),
+        ("TYPE P COUNTRY", 0.58, 1),
+        ("SURNAME DOE", 0.58, 1),
+        ("GIVEN NAMES JANE MARIE", 0.58, 1),
+        ("PASSPORT NO AB1234567", 0.58, 1),
+        ("DATE OF BIRTH 12 AUG 1990", 0.58, 1),
+        ("DATE OF EXPIRY 11 AUG 2030", 0.58, 1),
+        ("NATIONALITY EXAMPLE", 0.58, 1),
+        ("AUTHORITY ABC", 0.58, 1),
+    ]
+    y = 65
+    for line, scale, thickness in lines:
+        (line_width, text_height), baseline = cv2.getTextSize(
+            line, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness,
+        )
+        x = 35
+        cv2.putText(canvas, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (20, 20, 20), thickness, cv2.LINE_AA)
+        regions.append({
+            "text": line,
+            "page": 1,
+            "bounding_box": {"points": [[x, y - text_height], [x + line_width, y - text_height],
+                                          [x + line_width, y + baseline], [x, y + baseline]]},
+        })
+        y += 48
+
+    signal = analyze_ocr_text_consistency(canvas, regions, "")
+    assert signal.score < 0.30, f"Clean OCR layout received text tampering score {signal.score:.2f}"
+    assert signal.regions == []
 
 
 def test_digit_replacement_and_erasure_detected():
