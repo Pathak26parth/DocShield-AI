@@ -80,7 +80,7 @@ export class FaceVerificationRepository {
    */
   async findLatestByDocument(documentId, organizationId, versionId = null) {
     let query = `
-      SELECT * FROM face_verifications
+      SELECT id FROM face_verifications
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];
@@ -92,7 +92,13 @@ export class FaceVerificationRepository {
 
     query += ` ORDER BY created_at DESC LIMIT 1`;
 
-    const rows = await db.query(query, params);
+    const latest = await db.queryOne(query, params);
+    if (!latest) return null;
+
+    const rows = await db.query(
+      'SELECT * FROM face_verifications WHERE id = ? AND organization_id = ?',
+      [latest.id, organizationId],
+    );
     if (rows.length === 0) return null;
 
     const record = rows[0];

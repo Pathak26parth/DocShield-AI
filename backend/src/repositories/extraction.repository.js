@@ -58,7 +58,7 @@ export class ExtractionRepository {
 
   async findByDocument(documentId, organizationId, versionId = null, connection = null) {
     let sql = `
-      SELECT * FROM document_extractions
+      SELECT id FROM document_extractions
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];
@@ -70,12 +70,23 @@ export class ExtractionRepository {
 
     sql += ' ORDER BY created_at DESC LIMIT 1;';
 
-    let record;
+    let latest;
     if (connection) {
       const [rows] = await connection.execute(sql, params);
+      latest = rows[0] || null;
+    } else {
+      latest = await db.queryOne(sql, params);
+    }
+
+    if (!latest) return null;
+
+    const recordSql = 'SELECT * FROM document_extractions WHERE id = ? AND organization_id = ?';
+    let record;
+    if (connection) {
+      const [rows] = await connection.execute(recordSql, [latest.id, organizationId]);
       record = rows[0] || null;
     } else {
-      record = await db.queryOne(sql, params);
+      record = await db.queryOne(recordSql, [latest.id, organizationId]);
     }
 
     return this.formatExtraction(record);

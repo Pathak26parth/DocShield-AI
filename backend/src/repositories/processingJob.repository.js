@@ -50,18 +50,29 @@ export class ProcessingJobRepository {
 
   async findLatestByDocument(documentId, organizationId, connection = null) {
     let sql = `
-      SELECT * FROM document_processing_jobs
+      SELECT id FROM document_processing_jobs
       WHERE document_id = ? AND organization_id = ?
       ORDER BY created_at DESC
       LIMIT 1;
     `;
     const params = [documentId, organizationId];
 
+    let latest;
     if (connection) {
       const [rows] = await connection.execute(sql, params);
+      latest = rows[0] || null;
+    } else {
+      latest = await db.queryOne(sql, params);
+    }
+
+    if (!latest) return null;
+
+    const recordSql = 'SELECT * FROM document_processing_jobs WHERE id = ? AND organization_id = ?';
+    if (connection) {
+      const [rows] = await connection.execute(recordSql, [latest.id, organizationId]);
       return rows[0] || null;
     }
-    return db.queryOne(sql, params);
+    return db.queryOne(recordSql, [latest.id, organizationId]);
   }
 
   async listByDocument(documentId, organizationId, connection = null) {

@@ -121,7 +121,7 @@ export class ScreeningRepository {
    */
   async findLatestByDocument(documentId, organizationId, versionId = null) {
     let query = `
-      SELECT * FROM document_screenings
+      SELECT id FROM document_screenings
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];
@@ -133,7 +133,13 @@ export class ScreeningRepository {
 
     query += ` ORDER BY created_at DESC LIMIT 1`;
 
-    const rows = await db.query(query, params);
+    const latest = await db.queryOne(query, params);
+    if (!latest) return null;
+
+    const rows = await db.query(
+      'SELECT * FROM document_screenings WHERE id = ? AND organization_id = ?',
+      [latest.id, organizationId],
+    );
     if (rows.length === 0) return null;
 
     const screening = rows[0];

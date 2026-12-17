@@ -135,7 +135,7 @@ export class TamperingRepository {
    */
   async findLatestByDocument(documentId, organizationId, versionId = null) {
     let query = `
-      SELECT * FROM tampering_analyses
+      SELECT id FROM tampering_analyses
       WHERE document_id = ? AND organization_id = ?
     `;
     const params = [documentId, organizationId];
@@ -147,7 +147,14 @@ export class TamperingRepository {
 
     query += ` ORDER BY created_at DESC LIMIT 1`;
 
-    const rows = await db.query(query, params);
+    const latest = await db.queryOne(query, params);
+    if (!latest) return null;
+
+    // Fetch the potentially large JSON metadata only after the indexed narrow lookup.
+    const rows = await db.query(
+      'SELECT * FROM tampering_analyses WHERE id = ? AND organization_id = ?',
+      [latest.id, organizationId],
+    );
     if (rows.length === 0) return null;
 
     const analysis = rows[0];
