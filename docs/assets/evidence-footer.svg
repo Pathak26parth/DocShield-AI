@@ -2,7 +2,15 @@
 <title>DocShield AI • From document capture to an evidence trail</title>
 <defs>
 <linearGradient id="bg"><stop stop-color="#103942"/><stop offset="1" stop-color="#09172d"/></linearGradient>
-<style>text{font-family:Arial,sans-serif} @media(prefers-reduced-motion:no-preference){#pulse{animation:travel 7s linear infinite}#halo{animation:breathe 3s ease-in-out infinite alternate}}@keyframes travel{to{stroke-dashoffset:-480}}@keyframes breathe{to{opacity:.2}}</style>
+<style>text{font-family:Arial,sans-serif} @media(prefers-reduced-motion:no-preference){#pulse{animation:travel 7s linear infinite}#halo{animation:breathe 3s ease-in-out infinite alternate}}@keyframes travel{to{stroke-dashoffset:-480}}@keyframes breathe{to{opacity:.2}}
+.tick{stroke-dasharray:1 1;stroke-dashoffset:0}
+@media (prefers-reduced-motion:no-preference){
+ .tick{animation:drawCheck 3s ease-in-out infinite}
+ .shieldMotion{transform-origin:60px 60px;animation:floatShield 3s ease-in-out infinite}
+}
+@keyframes drawCheck{0%,100%{stroke-dashoffset:.34}45%,65%{stroke-dashoffset:0}}
+@keyframes floatShield{0%,100%{transform:translateY(3px) rotate(-2deg)}50%{transform:translateY(-3px) rotate(2deg)}}
+</style>
 </defs>
 <rect width="1120" height="144" rx="18" fill="url(#bg)"/>
 <circle id="halo" cx="96" cy="72" r="55" stroke="#59e5cb" fill="none"/>
@@ -39,7 +47,7 @@
     <filter id="docshield-check-shadow" x="-30%" y="-30%" width="160%" height="160%">
       <feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#041E1A" flood-opacity="0.65" />
     </filter>
-  </defs>
+  </defs><g class="shieldMotion">
 
   <!-- Ambient Glow Behind Shield -->
   <circle cx="60" cy="60" r="46" fill="url(#docshield-shield-grad)" opacity="0.12" filter="url(#docshield-glow)" />
@@ -83,7 +91,7 @@
 
   <!-- Verified Checkmark (Prominent, High-Contrast & Powerful) -->
   <path
-    d="M13 55 L45 88 L108 19"
+    class="tick" pathLength="1" d="M13 55 L45 88 L108 19"
     fill="none"
     stroke="url(#docshield-check-grad)"
     stroke-width="13.5"
@@ -94,7 +102,7 @@
 
   <!-- Inner Checkmark Specular Core Highlight -->
   <path
-    d="M16 55 L45 84 L105 19"
+    class="tick" pathLength="1" d="M16 55 L45 84 L105 19"
     fill="none"
     stroke="#FFFFFF"
     stroke-width="3.2"
@@ -102,7 +110,7 @@
     stroke-linejoin="round"
     opacity="0.9"
   />
-</svg>
+</g></svg>
 
 <text x="177" y="66" fill="white" font-size="35" font-weight="bold">DocShield <tspan fill="#76e6d5">AI</tspan></text>
 <text x="178" y="99" fill="#ace0da" font-size="16" letter-spacing="2">P8  /  DOCUMENT SCREENING</text>

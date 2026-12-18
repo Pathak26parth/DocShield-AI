@@ -58,13 +58,14 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
   isOpen = true,
   documentId,
 }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageTimerRef = useRef<number | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const recorderChunksRef = useRef<Blob[]>([]);
 
-  const [stream, setStream] = useState<MediaStream | null>(null);
+
+  const streamRef = useRef<MediaStream | null>(null);
+  const attemptRef = useRef(0);
   const [isStreaming, setIsStreaming] = useState(false);
   const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
   const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
@@ -129,9 +130,8 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
         throw new Error('Webcam capture is not supported in this browser or requires an HTTPS / localhost connection.');
       }
 
-      if (stream) {
-        stream.getTracks().forEach((track) => track.stop());
-      }
+      const attempt = ++attemptRef.current;
+      streamRef.current?.getTracks().forEach(track => track.stop());
 
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -142,12 +142,15 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
         audio: false,
       });
 
-      setStream(mediaStream);
+      if (attempt !== attemptRef.current || !videoRef.current) {
+        mediaStream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      streamRef.current = mediaStream;
       if (videoRef.current) {
         videoRef.current.srcObject = mediaStream;
         await videoRef.current.play();
-        setIsStreaming(true);
-        resetLivenessChallenge();
+        if (attempt === attemptRef.current) setIsStreaming(true);
       }
     } catch (err: any) {
       console.error('Camera initialization error:', err);
@@ -164,7 +167,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
       setCameraError(errorMsg);
       setIsStreaming(false);
     }
-  }, [stream]);
+  }, []);
 
   // Clean up camera on unmount or close
   const stopCamera = useCallback(() => {
@@ -174,16 +177,26 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     }
     if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
     recorderRef.current = null;
-    if (stream) {
-      stream.getTracks().forEach((track) => track.stop());
-      setStream(null);
-    }
+    ++attemptRef.current;
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    setIsRecordingChallenge(false);
+    setCountdown(null);
+    setCapturedPreview(null);
+    setCapturedBlob(null);
+    setLivenessCapture(null);
+    setServerChallenge(null);
     setIsStreaming(false);
-  }, [stream]);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
-      startCamera();
+      setIsLivenessMode(Boolean(documentId));
+      setCurrentStage('CENTER');
+      setCompletedStages([]);
+      setStageProgress(0);
+      setCameraError(null);
+      if (!documentId) startCamera();
     } else {
       stopCamera();
     }
@@ -191,7 +204,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     return () => {
       stopCamera();
     };
-  }, [isOpen]);
+  }, [isOpen, documentId]);
 
   // Reset Liveness State Machine
   const resetLivenessChallenge = () => {
@@ -209,22 +222,32 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     if (!isOpen || !isLivenessMode || !documentId) return;
     let cancelled = false;
     setChallengeLoading(true);
+    setCameraError(null);
+    setServerChallenge(null);
     setLivenessError(null);
     faceVerificationApi.createLivenessChallenge(documentId)
       .then((challenge) => {
         if (!cancelled) {
+          if (challenge.readiness !== 'ready') {
+            stopCamera();
+            setCameraError(challenge.readiness === 'uncalibrated'
+              ? 'Face comparison is paused until the server has validated liveness settings. Retaking a selfie will not help. Request manual review.'
+              : 'Cannot confirm server readiness. Check the AI service and retry.');
+            return;
+          }
+          if (!streamRef.current?.active) startCamera();
           setServerChallenge(challenge);
           setCurrentStage(challenge.actions[0] || 'CENTER');
         }
       })
       .catch((error: any) => {
-        if (!cancelled) setLivenessError(error?.message || 'Could not obtain a liveness challenge from the server.');
+        if (!cancelled) { stopCamera(); setCameraError(error?.message || 'Could not obtain a liveness challenge from the server.'); }
       })
       .finally(() => {
         if (!cancelled) setChallengeLoading(false);
       });
     return () => { cancelled = true; };
-  }, [isOpen, isLivenessMode, documentId, challengeGeneration]);
+  }, [isOpen, isLivenessMode, documentId, challengeGeneration, startCamera, stopCamera]);
 
   // Capture frame to canvas
   const handleSnapFrame = useCallback(() => {
@@ -268,6 +291,28 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
       setLivenessError('Wait for the server challenge and camera feed before starting.');
       return;
     }
+    const video = videoRef.current;
+    const sample = document.createElement('canvas');
+    sample.width = 64;
+    sample.height = 48;
+    const ctx = sample.getContext('2d');
+    if (video.readyState < 2 || !ctx) {
+      setLivenessError('Wait for the live camera preview before recording.');
+      return;
+    }
+    ctx.drawImage(video, 0, 0, sample.width, sample.height);
+    const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+    let sum = 0, squared = 0;
+    const count = pixels.length / 4;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const light = 0.299 * pixels[i] + 0.587 * pixels[i+1] + 0.114 * pixels[i+2];
+      sum += light;
+      squared += light * light;
+    }
+    if (sum / count < 22 || squared / count - (sum / count) ** 2 < 36) {
+      setLivenessError('Camera is dark or covered. Uncover the lens and light your face from the front.');
+      return;
+    }
     if (typeof MediaRecorder === 'undefined') {
       setLivenessError('This browser cannot record the challenge video. Use a supported browser or request manual review.');
       return;
@@ -285,24 +330,26 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
         videoBitsPerSecond: 400_000,
       });
       recorderRef.current = recorder;
-      recorderChunksRef.current = [];
+      const chunks: Blob[] = [];
       setLivenessCapture(null);
       setCapturedPreview(null);
       setCapturedBlob(null);
       setLivenessError(null);
       setIsRecordingChallenge(true);
       recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) recorderChunksRef.current.push(event.data);
+        if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
+        if (recorderRef.current !== recorder) return;
         setIsRecordingChallenge(false);
         if (stageTimerRef.current !== null) {
           window.clearInterval(stageTimerRef.current);
           stageTimerRef.current = null;
         }
-        const videoBlob = new Blob(recorderChunksRef.current, { type: recorder.mimeType || 'video/webm' });
+        const videoBlob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
         const reader = new FileReader();
         reader.onload = () => {
+          if (recorderRef.current !== recorder) return;
           const videoBase64 = String(reader.result || '');
           if (!videoBase64.startsWith('data:video/')) {
             setLivenessError('The recorded sequence could not be prepared for server verification.');
@@ -311,7 +358,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
           setLivenessCapture({
             challengeId: serverChallenge.challengeId,
             nonce: serverChallenge.nonce,
-            videoBase64,
+            videoBase64: 'data:video/webm;base64,' + videoBase64.slice(videoBase64.indexOf(',') + 1),
           });
           setCurrentStage('CHALLENGE_RECORDED');
           setCompletedStages(serverChallenge.actions);
@@ -363,15 +410,13 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     setCapturedPreview(null);
     setCapturedBlob(null);
     resetLivenessChallenge();
-    if (!isStreaming) {
-      startCamera();
-    }
+    if (!isStreaming && !documentId) startCamera();
   };
 
   // Confirm and send
   const handleConfirm = () => {
-    if (!capturedPreview || !capturedBlob) return;
-    if (isLivenessMode && !livenessCapture) {
+    if (!capturedPreview || !capturedBlob || (documentId && !recorderRef.current)) return;
+    if ((documentId || isLivenessMode) && !livenessCapture) {
       setLivenessError('Record the server-issued challenge before submitting a face match.');
       return;
     }
@@ -401,7 +446,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                 <h3 className="text-sm font-bold tracking-tight text-[var(--text-1)] font-mono flex items-center gap-2">
                   {title}
                   <Badge variant={serverChallenge ? 'accent' : 'warning'} size="sm">
-                    {serverChallenge ? 'Server Challenge Issued' : 'Awaiting Server Challenge'}
+                    {serverChallenge ? 'Server Challenge Issued' : cameraError ? 'Unavailable' : 'Checking server'}
                   </Badge>
                 </h3>
                 <p className="text-[11px] text-[var(--text-3)] font-mono">{subtitle}</p>
@@ -409,7 +454,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <button
+              {!documentId && <button
                 onClick={() => setIsLivenessMode(!isLivenessMode)}
                 className={cn(
                   'px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all border flex items-center gap-1',
@@ -420,7 +465,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
               >
                 <Zap className="w-3 h-3" />
                 {isLivenessMode ? 'Server Challenge' : 'Quick Snapshot · No Match'}
-              </button>
+              </button>}
 
               <button
                 onClick={() => {
@@ -471,10 +516,10 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                 <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--threat)]/20 text-[var(--threat)]">
                   <AlertCircle className="h-6 w-6" />
                 </div>
-                <h4 className="text-sm font-bold text-[var(--text-1)] mb-1">Camera Stream Unavailable</h4>
+                <h4 className="text-sm font-bold text-[var(--text-1)] mb-1">{documentId && !serverChallenge ? 'Live verification unavailable' : 'Camera stream unavailable'}</h4>
                 <p className="text-xs text-[var(--threat)] font-mono mb-4">{cameraError}</p>
-                <Button size="sm" variant="outline" onClick={startCamera} icon={<RefreshCw className="w-3.5 h-3.5" />}>
-                  Retry Permission / Connect
+                <Button size="sm" variant="outline" onClick={documentId ? resetLivenessChallenge : startCamera} icon={<RefreshCw className="w-3.5 h-3.5" />}>
+                  Retry connection
                 </Button>
               </div>
             ) : capturedPreview ? (
@@ -494,7 +539,10 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
               /* Live video stream with active biometric guide */
               <div className="relative h-full w-full flex items-center justify-center">
                 <video
-                  ref={videoRef}
+                  ref={(video) => {
+                    videoRef.current = video;
+                    if (video && streamRef.current && !video.srcObject) video.srcObject = streamRef.current;
+                  }}
                   autoPlay
                   playsInline
                   muted
@@ -675,7 +723,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                   Pause Feed
                 </Button>
               )}
-              {!isStreaming && !capturedPreview && !cameraError && (
+              {!documentId && !isStreaming && !capturedPreview && !cameraError && (
                 <Button
                   size="sm"
                   variant="outline"

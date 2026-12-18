@@ -24,6 +24,7 @@ export interface FaceVerificationOptions {
 }
 
 export interface LivenessChallenge {
+  readiness?: 'ready' | 'uncalibrated' | 'unavailable';
   challengeId: string;
   nonce: string;
   actions: Array<'CENTER' | 'TURN_LEFT' | 'TURN_RIGHT'>;

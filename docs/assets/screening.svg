@@ -7,6 +7,14 @@
 text{font-family:Arial,sans-serif;fill:#eef9ff}.small{font-size:15px;letter-spacing:3px;fill:#76e6d5}
 @media(prefers-reduced-motion:no-preference){#beam{animation:sweep 3s ease-in-out infinite alternate}#track{animation:run 6s ease-in-out infinite}}
 @keyframes sweep{to{transform:translateY(106px)}}@keyframes run{0%{transform:translateX(-140px)}90%,100%{transform:translateX(780px)}}
+
+.tick{stroke-dasharray:1 1;stroke-dashoffset:0}
+@media (prefers-reduced-motion:no-preference){
+ .tick{animation:drawCheck 3s ease-in-out infinite}
+ .shieldMotion{transform-origin:60px 60px;animation:floatShield 3s ease-in-out infinite}
+}
+@keyframes drawCheck{0%,100%{stroke-dashoffset:.34}45%,65%{stroke-dashoffset:0}}
+@keyframes floatShield{0%,100%{transform:translateY(3px) rotate(-2deg)}50%{transform:translateY(-3px) rotate(2deg)}}
 </style>
 <clipPath id="rail"><rect x="304" y="156" width="744" height="5"/></clipPath>
 </defs>
@@ -46,7 +54,7 @@ text{font-family:Arial,sans-serif;fill:#eef9ff}.small{font-size:15px;letter-spac
     <filter id="docshield-check-shadow" x="-30%" y="-30%" width="160%" height="160%">
       <feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#041E1A" flood-opacity="0.65" />
     </filter>
-  </defs>
+  </defs><g class="shieldMotion">
 
   <!-- Ambient Glow Behind Shield -->
   <circle cx="60" cy="60" r="46" fill="url(#docshield-shield-grad)" opacity="0.12" filter="url(#docshield-glow)" />
@@ -90,7 +98,7 @@ text{font-family:Arial,sans-serif;fill:#eef9ff}.small{font-size:15px;letter-spac
 
   <!-- Verified Checkmark (Prominent, High-Contrast & Powerful) -->
   <path
-    d="M13 55 L45 88 L108 19"
+    class="tick" pathLength="1" d="M13 55 L45 88 L108 19"
     fill="none"
     stroke="url(#docshield-check-grad)"
     stroke-width="13.5"
@@ -101,7 +109,7 @@ text{font-family:Arial,sans-serif;fill:#eef9ff}.small{font-size:15px;letter-spac
 
   <!-- Inner Checkmark Specular Core Highlight -->
   <path
-    d="M16 55 L45 84 L105 19"
+    class="tick" pathLength="1" d="M16 55 L45 84 L105 19"
     fill="none"
     stroke="#FFFFFF"
     stroke-width="3.2"
@@ -109,8 +117,8 @@ text{font-family:Arial,sans-serif;fill:#eef9ff}.small{font-size:15px;letter-spac
     stroke-linejoin="round"
     opacity="0.9"
   />
-</svg>
-<g><path id="beam" d="M48 67h214" stroke="#6bffdb" stroke-width="4"/>
+</g></svg>
+<g><path id="beam" d="M48 67h214" stroke="#6bffdb" stroke-width="2" opacity=".42"/>
 </g>
 <text x="304" y="53" class="small">P8  /  IDENTITY &amp; DOCUMENT SCREENING</text>
 <text x="300" y="126" font-size="68" font-weight="700">DocShield <tspan fill="#76e6d5">AI</tspan></text>

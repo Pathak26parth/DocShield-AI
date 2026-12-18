@@ -16,9 +16,16 @@
   "physical_parameters": {
     "sampling_fps": 10,
     "minimum_duration_seconds": 2,
-    "maximum_duration_seconds": 4,
+    "maximum_duration_seconds": 4.5,
     "minimum_sampled_frames": 20,
-    "maximum_sampled_frames": 60
+    "maximum_sampled_frames": 60,
+    "maximum_decode_frames": 360,
+    "minimum_mean_light": 22,
+    "minimum_contrast": 6,
+    "minimum_action_samples": 3,
+    "minimum_screen_area": 0.08,
+    "screen_persistence": 0.65,
+    "minimum_pose_range": 4
   },
   "thresholds": {}
 }

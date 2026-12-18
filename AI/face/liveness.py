@@ -782,6 +782,19 @@ _REQUIRED_LIVENESS_THRESHOLDS = (
 )
 
 
+def liveness_calibrated(calibration: Dict[str, Any]) -> bool:
+    limits = calibration.get("thresholds")
+    if calibration.get("status") != "calibrated" or not isinstance(limits, dict):
+        return False
+    for key in _REQUIRED_LIVENESS_THRESHOLDS:
+        value = limits.get(key)
+        if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+            return False
+        if ("fraction" in key or "probability" in key) and value > 1:
+            return False
+    return limits["minimum_yaw_transition_degrees"] > 0
+
+
 @lru_cache(maxsize=1)
 def _load_liveness_calibration() -> Dict[str, Any]:
     """Read the versioned PAD/action thresholds once per process."""
@@ -907,6 +920,26 @@ def _recapture_features(frame: np.ndarray, bbox: List[int]) -> Dict[str, float]:
     }
 
 
+def _capture_issue(frame, physical):
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    if gray.mean() < physical.get("minimum_mean_light", 22):
+        return "CAMERA_DARK"
+    if gray.std() < physical.get("minimum_contrast", 6):
+        return "CAMERA_OBSTRUCTED"
+    return None
+
+
+def _presentation_issue(frames, physical):
+    # Conservative vetoes only. Passing these checks never establishes liveness.
+    borders = [f["cues"].get("screen_border_score") or 0 for f in frames]
+    if borders and np.mean(np.asarray(borders) >= physical.get("minimum_screen_area", .08)) >= physical.get("screen_persistence", .65):
+        return "POSSIBLE_SCREEN", "A persistent rectangular border surrounds the face. Remove any display or print and retry."
+    turns = [f["yaw"] for f in frames if f["yaw"] is not None]
+    if turns and np.ptp(turns) < physical.get("minimum_pose_range", 4):
+        return "STATIC_FACE", "No clear head turn was observed. Keep the camera still and turn your head as instructed."
+    return None
+
+
 def verify_liveness_challenge(
     video_path: Union[str, Path],
     challenge_actions: List[str],
@@ -931,9 +964,30 @@ def verify_liveness_challenge(
         }}
 
     fps = float(video.get(cv2.CAP_PROP_FPS) or 0.0)
-    frame_total = int(video.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    # Streaming WebM from MediaRecorder frequently has no frame-count metadata.
+    # Measure actual frames and timestamps with bounded decoding before sampling.
+    limit = int(physical.get("maximum_decode_frames", 360))
+    timestamps = []
+    try:
+        while len(timestamps) <= limit and video.grab():
+            timestamps.append(video.get(cv2.CAP_PROP_POS_MSEC) / 1000)
+            if len(timestamps) == 1:
+                ok, first = video.retrieve()
+                issue = _capture_issue(first, physical) if ok else "VIDEO_DECODE_FAILED"
+                if issue:
+                    return {"liveness": {
+                        "status": "LIVENESS_INCONCLUSIVE", "reason_code": issue,
+                        "reason": "The camera is dark, covered or unreadable.",
+                        "retake_hint": "Uncover the lens and illuminate your face from the front.",
+                    }}
+    finally:
+        video.release()
+    frame_total = len(timestamps)
+    video = cv2.VideoCapture(str(video_path))
     if not math.isfinite(fps) or fps <= 0:
         fps = 30.0
+    if frame_total > 1 and timestamps[-1] > timestamps[0]:
+        fps = (frame_total - 1) / (timestamps[-1] - timestamps[0])
     duration = frame_total / fps if frame_total > 0 else 0.0
     sample_fps = max(1, int(physical.get("sampling_fps", 10)))
     stride = max(1, int(round(fps / sample_fps)))
@@ -942,7 +996,7 @@ def verify_liveness_challenge(
     minimum_frames = int(physical.get("minimum_sampled_frames", 20))
     maximum_frames = int(physical.get("maximum_sampled_frames", 60))
 
-    if not challenge_actions or challenge_actions[0] != "CENTER" or len(challenge_actions) != 3:
+    if challenge_actions not in (["CENTER", "TURN_LEFT", "TURN_RIGHT"], ["CENTER", "TURN_RIGHT", "TURN_LEFT"]):
         video.release()
         return {"liveness": {
             "status": "LIVENESS_FAILED",
@@ -952,7 +1006,7 @@ def verify_liveness_challenge(
             "calibration_status": calibration.get("status", "unavailable"),
         }}
 
-    if duration < minimum_duration or duration > maximum_duration or frame_total <= 0:
+    if duration < minimum_duration or duration > maximum_duration or frame_total <= 0 or frame_total > limit:
         video.release()
         return {"liveness": {
             "status": "LIVENESS_INCONCLUSIVE",
@@ -981,48 +1035,57 @@ def verify_liveness_challenge(
     verified_face_crop = None
     frame_index = 0
     multiple_faces = False
-    while len(frames) < maximum_frames:
-        ok, frame = video.read()
-        if not ok:
-            break
-        if frame_index % stride == 0:
-            face_count, pose, landmarks = landmark_detector.extract_landmarks_and_pose(frame)
-            if face_count > 1:
-                multiple_faces = True
+    try:
+        while len(frames) < maximum_frames and frame_index < frame_total:
+            ok, frame = video.read()
+            if not ok:
                 break
-            detected = face_detector.detect(frame, crop_faces=False) if face_count == 1 else []
-            if face_count == 1 and detected:
-                bbox = detected[0].bbox
-                timestamp = frame_index / fps
-                if timestamp < duration / len(challenge_actions):
-                    x1, y1, x2, y2 = (int(value) for value in bbox)
-                    box_width = max(1, x2 - x1)
-                    box_height = max(1, y2 - y1)
-                    center_x = x1 + box_width / 2
-                    center_y = y1 + box_height / 2
-                    crop_scale = float(calibration.get("model", {}).get("crop_scale", 2.7))
-                    crop_size = max(box_width, box_height) * crop_scale
-                    left = max(0, int(center_x - crop_size / 2))
-                    top = max(0, int(center_y - crop_size / 2))
-                    right = min(frame.shape[1], int(center_x + crop_size / 2))
-                    bottom = min(frame.shape[0], int(center_y + crop_size / 2))
-                    if right > left and bottom > top:
-                        verified_face_crop = frame[top:bottom, left:right].copy()
-                pad_score = _presentation_attack_score(frame, bbox, calibration)
-                cues = _recapture_features(frame, bbox)
-                frames.append({
-                    "time": timestamp,
-                    "yaw": float(pose.yaw) if pose else None,
-                    "pitch": float(pose.pitch) if pose else None,
-                    "roll": float(pose.roll) if pose else None,
-                    "has_3d_transform": bool(pose and pose.has_3d_transform),
-                    "face_center": list(pose.face_center) if pose else None,
-                    "face_size": float(pose.face_size) if pose else None,
-                    "spoof_probability": pad_score,
-                    "cues": cues,
-                })
-        frame_index += 1
-    video.release()
+            if frame_index % stride == 0:
+                if _capture_issue(frame, physical):
+                    return {"liveness": {"status": "LIVENESS_INCONCLUSIVE", "reason_code": "CAMERA_OBSTRUCTED",
+                                         "reason": "The camera became dark or covered during the challenge.",
+                                         "retake_hint": "Keep the lens clear and your face lit throughout the recording."}}
+                face_count, pose, landmarks = landmark_detector.extract_landmarks_and_pose(frame)
+                if face_count > 1:
+                    multiple_faces = True
+                    break
+                detected = face_detector.detect(frame, crop_faces=False) if face_count == 1 else []
+                if len(detected) > 1:
+                    multiple_faces = True
+                    break
+                if face_count == 1 and detected:
+                    bbox = detected[0].bbox
+                    timestamp = frame_index / fps
+                    if timestamp < duration / len(challenge_actions):
+                        x1, y1, x2, y2 = (int(value) for value in bbox)
+                        box_width = max(1, x2 - x1)
+                        box_height = max(1, y2 - y1)
+                        center_x = x1 + box_width / 2
+                        center_y = y1 + box_height / 2
+                        crop_scale = float(calibration.get("model", {}).get("crop_scale", 2.7))
+                        crop_size = max(box_width, box_height) * crop_scale
+                        left = max(0, int(center_x - crop_size / 2))
+                        top = max(0, int(center_y - crop_size / 2))
+                        right = min(frame.shape[1], int(center_x + crop_size / 2))
+                        bottom = min(frame.shape[0], int(center_y + crop_size / 2))
+                        if right > left and bottom > top:
+                            verified_face_crop = frame[top:bottom, left:right].copy()
+                    pad_score = _presentation_attack_score(frame, bbox, calibration)
+                    cues = _recapture_features(frame, bbox)
+                    frames.append({
+                        "time": timestamp,
+                        "yaw": float(pose.yaw) if pose else None,
+                        "pitch": float(pose.pitch) if pose else None,
+                        "roll": float(pose.roll) if pose else None,
+                        "has_3d_transform": bool(pose and pose.has_3d_transform),
+                        "face_center": list(pose.face_center) if pose else None,
+                        "face_size": float(pose.face_size) if pose else None,
+                        "spoof_probability": pad_score,
+                        "cues": cues,
+                    })
+            frame_index += 1
+    finally:
+        video.release()
 
     if multiple_faces:
         return {"liveness": {
@@ -1066,15 +1129,18 @@ def verify_liveness_challenge(
     for index, _action in enumerate(challenge_actions):
         left, right = index * segment_duration, (index + 1) * segment_duration
         segment = [frame["yaw"] for frame in frames if left <= frame["time"] < right]
-        action_yaws.append(float(np.median(segment)) if segment else None)
+        usable = [v for v in segment if v is not None and math.isfinite(v)]
+        action_yaws.append(float(np.median(usable)) if len(usable) >= physical.get("minimum_action_samples", 3) else None)
     details["challenge_yaw_medians"] = action_yaws
     details["three_dimensional_pose_available"] = pose_available
 
+    issue = _presentation_issue(frames, physical)
+    if issue:
+        return {"liveness": {"status": "LIVENESS_INCONCLUSIVE", "reason_code": issue[0],
+                             "reason": issue[1], "retake_hint": "Use the camera directly without a photo.", **details}}
+
     thresholds = calibration.get("thresholds", {})
-    calibrated = calibration.get("status") == "calibrated" and all(
-        isinstance(thresholds.get(name), (int, float)) for name in _REQUIRED_LIVENESS_THRESHOLDS
-    )
-    if not calibrated:
+    if not liveness_calibrated(calibration):
         return {"liveness": {
             "status": "LIVENESS_INCONCLUSIVE",
             "reason": "Liveness thresholds have not been fitted and validated on genuine live and spoof recordings.",
@@ -1083,7 +1149,7 @@ def verify_liveness_challenge(
             **details,
         }}
 
-    if len(spoof_values) != len(frames):
+    if len(spoof_values) != len(frames) or not all(math.isfinite(v) and 0 <= v <= 1 for v in spoof_values):
         return {"liveness": {
             "status": "LIVENESS_INCONCLUSIVE",
             "reason": "The presentation-attack model did not score every usable face frame.",
@@ -1092,7 +1158,7 @@ def verify_liveness_challenge(
             **details,
         }}
 
-    if not pose_available:
+    if not pose_available or any(v is None for v in action_yaws) or any(v is None or not math.isfinite(v) for v in cue_summary.values()):
         return {"liveness": {
             "status": "LIVENESS_INCONCLUSIVE",
             "reason": "The camera sequence did not provide reliable 3D face pose landmarks.",

@@ -9,6 +9,19 @@ export class AiClient {
     return `${env.AI_SERVICE_URL.replace(/\/$/, '')}${pathname}`;
   }
 
+  async livenessReadiness() {
+    try {
+      const response = await fetch(this._serviceUrl('/api/v1/face/liveness/readiness'), {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) return 'unavailable';
+      const { calibrated } = await response.json();
+      return calibrated === true ? 'ready' : calibrated === false ? 'uncalibrated' : 'unavailable';
+    } catch {
+      return 'unavailable';
+    }
+  }
+
   async _postForm(url, formData, label) {
     const response = await fetch(url, { method: 'POST', body: formData });
     if (!response.ok) {

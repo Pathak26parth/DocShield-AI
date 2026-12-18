@@ -1,3 +1,4 @@
+import { apiClient, ApiError } from '../../lib/api/client';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSearchParams } from 'react-router-dom';
@@ -398,6 +399,66 @@ export const VaultPage: React.FC = () => {
     }
   };
 
+  const [exportingEvidence, setExportingEvidence] = useState(false);
+  const exportEvidence = async (id: string) => {
+    setExportingEvidence(true);
+    setError(null);
+    try {
+      const [doc, list, { buildEvidenceDossier }] = await Promise.all([
+        documentApi.getDocument(id), documentApi.getVersions(id), import('../../lib/evidenceDossier'),
+      ]);
+      const version = list.find(v => v.version_number === doc.current_version);
+      if (doc.id !== id || !version) throw new Error('Refresh the Vault to load the current version.');
+
+      // Empty API wrappers indicate checks that have not run yet.
+      const recorded = async <T extends { id: string },>(request: Promise<T>) => {
+        try {
+          const result = await request;
+          return result?.id ? result : null;
+        } catch (err) {
+          if (err instanceof ApiError && err.code === 'EXTRACTION_NOT_FOUND') return null;
+          throw err;
+        }
+      };
+      const [scan, extraction, forensic, risk, face] = await Promise.all([
+        recorded(screeningApi.getScreening(id, version.id)),
+        recorded(processingApi.getExtraction(id, version.version_number)),
+        recorded(tamperingApi.getTamperingAnalysis(id, version.id)),
+        recorded(riskApi.getRiskScore(id, version.id)),
+        recorded(faceVerificationApi.getFaceVerification(id, version.id)),
+      ]);
+      let preview: string | undefined;
+      if (!forensic?.analysis_metadata?.heatmapOverlayBase64 && version.mime_type?.startsWith('image/')) {
+        const blob = await apiClient<Blob>('/documents/' + id + '/versions/' + version.version_number + '/download', { isBlob: true });
+        const bitmap = await createImageBitmap(blob).catch(() => null);
+        if (bitmap) {
+          try {
+            const canvas = document.createElement('canvas');
+            const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
+            canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+            canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#fff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+              preview = canvas.toDataURL('image/jpeg', 0.9);
+            }
+          } finally {
+            bitmap.close();
+          }
+        }
+      }
+      const pdf = buildEvidenceDossier({doc, version, scan, extraction, forensic, risk, face, preview});
+      const name = doc.name.replace(/[^a-zA-Z0-9.-]+/g, '_').slice(0, 100) || id;
+      pdf.save('DocShield_Evidence_' + name + '.pdf');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to export the evidence PDF.');
+    } finally {
+      setExportingEvidence(false);
+    }
+  };
+
   const handleDownload = async (doc: VaultDocument, versionNumber?: number) => {
     try {
       if (versionNumber) {
@@ -648,6 +709,9 @@ export const VaultPage: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-2">
+                        <Button size="sm" loading={exportingEvidence} onClick={() => exportEvidence(selectedDoc.id)}>
+                          Evidence PDF
+                        </Button>
                         <Button
                           variant="primary"
                           size="sm"
