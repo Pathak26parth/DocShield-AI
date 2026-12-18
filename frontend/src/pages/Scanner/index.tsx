@@ -1072,7 +1072,7 @@ export const ScannerPage: React.FC = () => {
                     {/* Multi-Factor Score Breakdown */}
                     <div className="grid grid-cols-4 gap-2 pt-3 border-t border-[var(--border)] text-center text-xs font-mono">
                       <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]">
-                        <span className="text-[9px] text-[var(--text-3)] block">TAMPERING (40)</span>
+                        <span className="text-[9px] text-[var(--text-3)] block">TAMPERING (100)</span>
                         <span className="font-bold text-[var(--safe)]">{riskScore?.score_breakdown.tamperingScore ?? 0} pts</span>
                       </div>
                       <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]">

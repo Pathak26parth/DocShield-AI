@@ -34,3 +34,18 @@ def test_phone_border_and_static_face_are_vetoes_only():
     assert _presentation_issue(sequence(.3, [0, -15, 18]), physical)[0] == "POSSIBLE_SCREEN"
     assert _presentation_issue(sequence(0, [0, -.2, .3]), physical)[0] == "STATIC_FACE"
     assert _presentation_issue(sequence(0, [0, -15, 18]), physical) is None
+
+def test_readiness_requires_complete_finite_thresholds(monkeypatch):
+    from api.face import liveness_readiness
+    from face import liveness
+
+    limits = dict.fromkeys(liveness._REQUIRED_LIVENESS_THRESHOLDS, 0.5)
+    config = {"status": "calibrated", "thresholds": limits}
+    monkeypatch.setattr(liveness, "_load_liveness_calibration", lambda: config)
+    monkeypatch.setattr(liveness, "_get_pad_session", lambda: object())
+    assert liveness_readiness()["calibrated"] is True
+    for invalid in (None, True, float("nan"), float("inf"), -1, 1.1):
+        limits["maximum_spoof_probability"] = invalid
+        assert liveness_readiness()["calibrated"] is False
+    del limits["maximum_spoof_probability"]
+    assert liveness_readiness()["calibrated"] is False
