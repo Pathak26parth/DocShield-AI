@@ -284,6 +284,7 @@ export function buildSemanticTamperEvidence(fields = {}, ocrRegions = [], forens
         field: pair.field,
         severity: pixelSignal ? 'HIGH' : 'MEDIUM',
         score: pixelSignal ? SEMANTIC_PIXEL_MISMATCH_SCORE : SEMANTIC_MISMATCH_SCORE,
+        confirmed: Boolean(pixelSignal && confidenceSufficient),
         ocr_confidence: { mrz: mrzConfidence, visual: visualConfidence },
         bbox: box,
         pixel_signal_over_field: pixelSignal,
@@ -298,7 +299,7 @@ export function buildSemanticTamperEvidence(fields = {}, ocrRegions = [], forens
   if (lines.length >= 2 && hasHighOcrConfidence(mrzLinesField) && mrzValidation?.isValid === false) {
     semanticTamperSignals.push({
       code: 'ICAO_9303_CHECKSUM_FAILURE', field: 'mrz', severity: 'MEDIUM',
-      score: SEMANTIC_CHECKSUM_SCORE, bbox: null, pixel_signal_over_field: false,
+      score: SEMANTIC_CHECKSUM_SCORE, bbox: null, pixel_signal_over_field: false, confirmed: true,
       evidence: 'MRZ check digit validation failed.',
     });
   }
@@ -309,6 +310,7 @@ export function buildSemanticTamperEvidence(fields = {}, ocrRegions = [], forens
     semanticTamperSignals.push({
       code: 'VERHOEFF_CHECKSUM_FAILURE', field: 'id_number', severity: 'MEDIUM',
       score: SEMANTIC_CHECKSUM_SCORE,
+      confirmed: true,
       bbox: fieldBox(fields.id_number || fields.idNumber, aadhaar, ocrRegions),
       pixel_signal_over_field: false, evidence: 'Aadhaar Verhoeff check digit validation failed.',
     });
@@ -350,6 +352,11 @@ export function enrichSemanticEvidenceWithForensicRegions(evidence, forensicRegi
       pixel_signal_over_field: pixelSignal,
       severity: pixelSignal ? 'HIGH' : signal.severity,
       score: pixelSignal ? SEMANTIC_PIXEL_MISMATCH_SCORE : signal.score,
+      confirmed: Boolean(signal.confirmed || (
+        pixelSignal
+          && Number(signal.ocr_confidence?.mrz) >= SEMANTIC_MIN_OCR_CONFIDENCE
+          && Number(signal.ocr_confidence?.visual) >= SEMANTIC_MIN_OCR_CONFIDENCE
+      )),
     };
   });
   return { semanticTamperSignals, fieldTamperRisk };
@@ -372,6 +379,7 @@ export function mergeSemanticTamperSignals(...signalLists) {
       ...(preferNew ? existing : signal),
       ...(preferNew ? signal : existing),
       score: Math.max(Number(existing.score) || 0, Number(signal.score) || 0),
+      confirmed: Boolean(existing.confirmed || signal.confirmed),
       pixel_signal_over_field: Boolean(existing.pixel_signal_over_field || signal.pixel_signal_over_field),
       severity: (severityRank[existing.severity] || 0) >= (severityRank[signal.severity] || 0)
         ? existing.severity

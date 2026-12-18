@@ -12,6 +12,37 @@ import { auditService } from '../audit.service.js';
 import { AUDIT_ACTIONS, RISK_LEVELS } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
 import crypto from 'crypto';
+import { readFileSync } from 'fs';
+
+const RISK_CALIBRATION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../../../../AI/image_tampering/calibration/risk_v1.json', import.meta.url), 'utf8'));
+  } catch {
+    return {
+      version: 'risk_v1',
+      calibration_status: 'uncalibrated_fallback',
+      aggregation: 'maximum_independent_block_score',
+      score_semantics: 'uncalibrated_ordinal_index',
+      fallback: {
+        component_caps: { tampering: 40, validation: 45, biometric: 20, ocr_quality: 10 },
+        risk_level_boundaries: { medium: 25, high: 50, critical: 75 },
+        terminal_outcome_scores: { TAMPERED: 100, CONFIRMED_SEMANTIC: 100 },
+        validation_points: {
+          analysis: { CRITICAL: 25, HIGH: 15, MEDIUM: 8, LOW: 2 },
+          standards: { CRITICAL: 35, HIGH: 20, MEDIUM: 10, LOW: 0 },
+        },
+        biometric_points: { NO_MATCH: 20, NO_FACE_DETECTED: 12 },
+        ocr_quality: {
+          low_confidence_boundary: 0.70,
+          medium_confidence_boundary: 0.85,
+          low_points: 10,
+          medium_points: 5,
+          missing_extraction_points: 5,
+        },
+      },
+    };
+  }
+})();
 
 export class RiskScoreService {
   /**
@@ -37,6 +68,7 @@ export class RiskScoreService {
       faceVerificationRepository.findLatestByDocument(documentId, organizationId, version.id),
     ]);
     const semanticSignals = tampering?.analysis_metadata?.semanticTamperSignals || [];
+    const confirmedSemanticSignals = semanticSignals.filter((signal) => signal?.confirmed === true);
     const semanticRules = new Set(semanticSignals.map((signal) => signal.code).filter(Boolean));
     const isAlreadySemantic = (finding) => semanticRules.has(finding?.rule);
     const tamperingOutcome = resolveTamperingOutcome(tampering).outcome;
@@ -57,11 +89,22 @@ export class RiskScoreService {
     }
 
     // 3. Compute component scores (max 100 points total across all 4 modules)
+    const caps = RISK_CALIBRATION.fallback.component_caps;
+    const validationPoints = RISK_CALIBRATION.fallback.validation_points;
+    const biometricPoints = RISK_CALIBRATION.fallback.biometric_points;
+    const ocrQuality = RISK_CALIBRATION.fallback.ocr_quality;
     const breakdown = {
-      tamperingScore: 0,   // up to 40
-      validationScore: 0,  // up to 45
-      biometricScore: 0,   // up to 20
-      ocrQualityScore: 0,  // up to 10
+      tamperingScore: 0,
+      validationScore: 0,
+      biometricScore: 0,
+      ocrQualityScore: 0,
+      calibrationStatus: RISK_CALIBRATION.calibration_status,
+      calibrationVersion: RISK_CALIBRATION.version,
+      scoreSemantics: RISK_CALIBRATION.score_semantics || 'uncalibrated_ordinal_index',
+      aggregation: RISK_CALIBRATION.aggregation || 'maximum_independent_block_score',
+      modelProbability: tampering?.analysis_metadata?.modelProbability ?? null,
+      tamperingOutcome,
+      confirmedSemanticSignals,
     };
 
     const explanationItems = [];
@@ -70,20 +113,17 @@ export class RiskScoreService {
     if (tampering) {
       if (tamperingOutcome === 'INCONCLUSIVE' || tamperingOutcome === 'GENUINE') {
         breakdown.tamperingScore = 0;
+      } else if (tamperingOutcome === 'TAMPERED') {
+        breakdown.tamperingScore = Number(RISK_CALIBRATION.fallback.terminal_outcome_scores.TAMPERED);
       } else {
         const tampScore = parseFloat(tampering.overall_tampering_score || 0);
-        breakdown.tamperingScore = Math.round(tampScore * 40);
+        breakdown.tamperingScore = Math.round(tampScore * Number(caps.tampering));
       }
 
       if (tamperingOutcome === 'INCONCLUSIVE') {
         explanationItems.push('Tampering forensics are inconclusive because image quality is insufficient; retake or manual review is required.');
       } else if (tamperingOutcome === 'SUSPICIOUS' || tamperingOutcome === 'TAMPERED') {
         explanationItems.push(`Tampering forensics detected anomalies (score: ${tampering.overall_tampering_score}).`);
-      }
-      if (tamperingOutcome !== 'INCONCLUSIVE' && tamperingOutcome !== 'GENUINE'
-        && tampering.indicators && tampering.indicators.some((i) => i.severity === 'CRITICAL')) {
-        breakdown.tamperingScore = Math.max(breakdown.tamperingScore, 35);
-        explanationItems.push('Critical forensic alteration detected in document structure.');
       }
     }
 
@@ -92,46 +132,25 @@ export class RiskScoreService {
     if (analysis && analysis.findings) {
       for (const f of analysis.findings) {
         if (isAlreadySemantic(f)) continue;
-        if (f.severity === 'CRITICAL') findingPoints += 25;
-        else if (f.severity === 'HIGH') findingPoints += 15;
-        else if (f.severity === 'MEDIUM') findingPoints += 8;
-        else if (f.severity === 'LOW') findingPoints += 2;
+        findingPoints = Math.max(findingPoints, Number(validationPoints.analysis[f.severity] || 0));
       }
     }
-
-    let hasCriticalValidationFailure = false;
-    let hasDocTypeMismatch = false;
 
     if (validationResult && validationResult.findings) {
       for (const f of validationResult.findings) {
         if (isAlreadySemantic(f)) continue;
-        if (f.rule === 'DOCUMENT_TYPE_MISMATCH' || f.rule?.includes('MISSING_')) {
-          hasDocTypeMismatch = true;
-        }
         if (f.severity === 'CRITICAL') {
-          findingPoints += 35;
-          hasCriticalValidationFailure = true;
+          findingPoints = Math.max(findingPoints, Number(validationPoints.standards[f.severity] || 0));
         } else if (f.severity === 'HIGH') {
-          findingPoints += 20;
-          hasCriticalValidationFailure = true;
+          findingPoints = Math.max(findingPoints, Number(validationPoints.standards[f.severity] || 0));
         } else if (f.severity === 'MEDIUM') {
-          findingPoints += 10;
+          findingPoints = Math.max(findingPoints, Number(validationPoints.standards[f.severity] || 0));
         }
         explanationItems.push(f.description);
       }
     }
 
-    const validationFindings = validationResult?.findings || [];
-    const hasUnrepresentedValidationFinding = validationFindings.some((finding) => !isAlreadySemantic(finding));
-    if (validationResult && !validationResult.isValid && (validationFindings.length === 0 || hasUnrepresentedValidationFinding)) {
-      hasCriticalValidationFailure = true;
-    }
-
-    if (hasDocTypeMismatch || hasCriticalValidationFailure) {
-      findingPoints = Math.max(findingPoints, 40);
-    }
-
-    breakdown.validationScore = Math.min(45, findingPoints);
+    breakdown.validationScore = Math.min(Number(caps.validation), findingPoints);
 
     if (analysis && analysis.findings) {
       const criticalFindings = analysis.findings.filter((f) => !isAlreadySemantic(f) && (f.severity === 'CRITICAL' || f.severity === 'HIGH'));
@@ -145,50 +164,118 @@ export class RiskScoreService {
       const meta = faceVerification.metadata || {};
       const isLivenessFailed = meta.liveness && meta.liveness.status === 'FAIL';
 
-      if (isLivenessFailed) {
-        breakdown.biometricScore = 20;
-        explanationItems.push(`Active biometric liveness challenge failed (${meta.liveness.reason || 'spoof detected'}).`);
+      if (['LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification.status)) {
+        breakdown.biometricScore = 0;
+        explanationItems.push(meta.liveness?.reason || 'Biometric evidence is inconclusive and was not counted as fraud risk.');
+      } else if (isLivenessFailed) {
+        breakdown.biometricScore = 0;
+        explanationItems.push(`Liveness failed (${meta.liveness.reason || 'manual review required'}); this is not a confirmed identity mismatch.`);
       } else if (faceVerification.status === 'NO_MATCH') {
-        breakdown.biometricScore = 20;
+        breakdown.biometricScore = Number(biometricPoints.NO_MATCH);
         explanationItems.push('Biometric portrait mismatch against presented reference subject.');
-      } else if (faceVerification.status === 'INCONCLUSIVE') {
-        breakdown.biometricScore = 10;
-        explanationItems.push('Inconclusive biometric comparison requiring secondary manual review.');
       } else if (faceVerification.status === 'NO_FACE_DETECTED' && ['PASSPORT', 'NATIONAL_ID'].includes(doc.document_type)) {
-        breakdown.biometricScore = 12;
+        breakdown.biometricScore = Number(biometricPoints.NO_FACE_DETECTED);
         explanationItems.push('Mandatory photo portrait absent from primary identity document.');
       }
     }
 
     // --- D. OCR & Extraction Quality (Module 1: 0 to 10 points) ---
-    if (extraction) {
-      const conf = parseFloat(extraction.confidence_score || 0.95);
-      if (conf < 0.70) {
-        breakdown.ocrQualityScore = 10;
-        explanationItems.push('Low OCR extraction confidence indicating degraded scan quality or illegible text.');
-      } else if (conf < 0.85) {
-        breakdown.ocrQualityScore = 5;
-      }
-    } else {
-      breakdown.ocrQualityScore = 5;
-    }
+    const rawConfidence = Number(extraction?.confidence_score);
+    const hasOcrConfidence = Number.isFinite(rawConfidence);
+    const ocrConfidence = hasOcrConfidence ? rawConfidence : null;
+    const ocrNeedsReview = !hasOcrConfidence || ocrConfidence < Number(ocrQuality.medium_confidence_boundary);
+    breakdown.ocrQualityScore = 0;
+    breakdown.qualityReview = {
+      required: ocrNeedsReview,
+      reason: !hasOcrConfidence
+        ? 'OCR confidence is unavailable.'
+        : ocrNeedsReview
+          ? 'OCR confidence is below the configured review boundary.'
+          : null,
+      confidence: ocrConfidence,
+      counted_as_fraud_risk: false,
+    };
+    if (ocrNeedsReview) explanationItems.push(breakdown.qualityReview.reason);
 
-    // 4. Aggregate Total Risk Score (0 - 100)
-    const rawTotal = breakdown.tamperingScore + breakdown.validationScore + breakdown.biometricScore + breakdown.ocrQualityScore;
-    let finalScore = Math.min(100, Math.max(0, rawTotal));
+    // Fallback risk is an ordinal index, not a calibrated probability. Taking
+    // the strongest independent block keeps correlated/duplicated findings
+    // from accumulating into a false high score. Calibrated probabilities can
+    // replace this strategy only when a labeled source-grouped corpus exists.
+    let finalScore = Math.max(
+      breakdown.tamperingScore,
+      breakdown.validationScore,
+      breakdown.biometricScore,
+    );
 
-    // If document format / category is invalid, enforce minimum high risk floor
-    if (hasDocTypeMismatch || hasCriticalValidationFailure) {
-      finalScore = Math.max(finalScore, 55);
+    const hasConfirmedSemanticTampering = confirmedSemanticSignals.length > 0;
+    if (hasConfirmedSemanticTampering) {
+      finalScore = Number(RISK_CALIBRATION.fallback.terminal_outcome_scores.CONFIRMED_SEMANTIC);
+      breakdown.semanticOverride = {
+        applied: true,
+        signalCodes: confirmedSemanticSignals.map((signal) => signal.code).filter(Boolean),
+        score: finalScore,
+      };
+      explanationItems.push('Confirmed high-confidence semantic tampering evidence determined the risk outcome.');
     }
+    if (tamperingOutcome === 'TAMPERED') finalScore = Math.max(finalScore, Number(RISK_CALIBRATION.fallback.terminal_outcome_scores.TAMPERED));
+
+    const evidenceBlocks = [
+      {
+        name: 'tampering',
+        score: breakdown.tamperingScore,
+        reason: tamperingOutcome === 'TAMPERED'
+          ? 'Forensic outcome is TAMPERED.'
+          : tamperingOutcome === 'SUSPICIOUS'
+            ? 'Forensic evidence requires review; it is not a confirmed tamper verdict.'
+            : tamperingOutcome === 'INCONCLUSIVE'
+              ? 'Forensics are inconclusive and contribute no fraud points.'
+              : 'Forensics reported no tampering evidence.',
+        outcome: tamperingOutcome,
+      },
+      {
+        name: 'semantic',
+        score: hasConfirmedSemanticTampering
+          ? Number(RISK_CALIBRATION.fallback.terminal_outcome_scores.CONFIRMED_SEMANTIC)
+          : 0,
+        reason: hasConfirmedSemanticTampering
+          ? `Confirmed high-confidence semantic evidence: ${confirmedSemanticSignals.map((signal) => signal.field || signal.code).filter(Boolean).join(', ')}.`
+          : semanticSignals.length
+            ? 'Semantic differences are present but are not confirmed; they do not trigger the terminal score.'
+            : 'No semantic tamper signals were returned.',
+      },
+      {
+        name: 'validation',
+        score: breakdown.validationScore,
+        reason: findingPoints > 0 ? 'Strongest non-semantic validation finding; duplicate findings are not summed.' : 'No scored non-semantic validation finding.',
+      },
+      {
+        name: 'biometric',
+        score: breakdown.biometricScore,
+        reason: faceVerification?.status === 'NO_MATCH'
+          ? 'A live face mismatch was returned after liveness.'
+          : faceVerification?.status === 'NO_FACE_DETECTED'
+            ? 'No document portrait was detected.'
+            : 'Inconclusive or absent biometric evidence contributes no fraud points.',
+      },
+      {
+        name: 'ocr_quality',
+        score: 0,
+        reason: breakdown.qualityReview.reason || 'OCR quality did not require a manual review flag.',
+        counted_as_fraud_risk: false,
+      },
+    ];
+    breakdown.evidenceBlocks = evidenceBlocks;
+    breakdown.aggregation = 'maximum_independent_block_score';
+    breakdown.scoreSemantics = 'uncalibrated_ordinal_index';
 
     // 5. Map to Risk Level
     let riskLevel = RISK_LEVELS.LOW;
-    if (finalScore >= 75) {
+    const boundaries = RISK_CALIBRATION.fallback.risk_level_boundaries;
+    if (finalScore >= Number(boundaries.critical)) {
       riskLevel = RISK_LEVELS.CRITICAL;
-    } else if (finalScore >= 50) {
+    } else if (finalScore >= Number(boundaries.high)) {
       riskLevel = RISK_LEVELS.HIGH;
-    } else if (finalScore >= 25) {
+    } else if (finalScore >= Number(boundaries.medium)) {
       riskLevel = RISK_LEVELS.MEDIUM;
     } else {
       riskLevel = RISK_LEVELS.LOW;
@@ -206,8 +293,8 @@ export class RiskScoreService {
       organizationId,
       riskScore: finalScore,
       riskLevel,
-      confidence: 0.92,
-      scoringModelVersion: 'risk-engine-v2-p8-integrated',
+      confidence: 0,
+      scoringModelVersion: `risk-${RISK_CALIBRATION.version}-${RISK_CALIBRATION.calibration_status}`,
       scoreBreakdown: breakdown,
       explanation,
     });

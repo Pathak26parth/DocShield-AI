@@ -1000,7 +1000,10 @@ export const VaultPage: React.FC = () => {
                                 <div className="flex justify-between">
                                   <span className="text-[var(--text-3)]">Active Liveness:</span>
                                   <span className={`font-bold ${faceVerification.metadata.liveness.status === 'PASS' ? 'text-[var(--safe)]' : 'text-[var(--threat)]'}`}>
-                                    {faceVerification.metadata.liveness.status} ({Math.round((faceVerification.metadata.liveness.confidence ?? 0.94) * 100)}%)
+                                    {faceVerification.metadata.liveness.status}
+                                    {Number.isFinite(faceVerification.metadata.liveness.confidence)
+                                      ? ` (${Math.round(Number(faceVerification.metadata.liveness.confidence) * 100)}%)`
+                                      : ''}
                                   </span>
                                 </div>
                               )}
@@ -1043,11 +1046,16 @@ export const VaultPage: React.FC = () => {
                             <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] flex justify-between items-center">
                               <div>
                                 <span className="text-[10px] text-[var(--text-3)] uppercase block font-bold">
-                                  Overall Risk Score (0 - 100)
+                                  Risk Index (0 - 100)
                                 </span>
                                 <div className="text-2xl font-bold text-[var(--text-1)] mt-0.5">
                                   {riskScore.risk_score} <span className="text-xs text-[var(--text-3)]">/ 100</span>
                                 </div>
+                                <span className="text-[10px] text-[var(--warning)]">
+                                  {riskScore.score_breakdown?.calibrationStatus === 'uncalibrated_fallback'
+                                    ? 'Uncalibrated ordinal index · not a probability'
+                                    : `Calibration: ${riskScore.score_breakdown?.calibrationStatus || 'status unavailable'}`}
+                                </span>
                               </div>
                               <Badge variant={RISK_LEVEL_BADGE[riskScore.risk_level] || 'info'} size="md">
                                 Level: {riskScore.risk_level}
@@ -1057,35 +1065,46 @@ export const VaultPage: React.FC = () => {
                             {/* Component Score Breakdown */}
                             <div className="p-3 bg-[var(--surface-alt)] rounded-lg border border-[var(--border)]">
                               <span className="text-[10px] text-[var(--text-3)] uppercase block mb-2 font-bold">
-                                Deterministic Score Breakdown
+                                Evidence Block Contributions · strongest block determines index
                               </span>
                               <div className="grid grid-cols-2 gap-2 text-[11px]">
                                 <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]/50">
                                   <div className="text-[10px] text-[var(--text-3)]">Tampering Forensics</div>
                                   <div className="text-sm font-bold text-[var(--text-1)]">
-                                    {riskScore.score_breakdown?.tamperingScore || 0} pts <span className="text-[10px] text-[var(--text-3)]">(max 40)</span>
+                                    {riskScore.score_breakdown?.tamperingScore || 0} pts
                                   </div>
                                 </div>
                                 <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]/50">
                                   <div className="text-[10px] text-[var(--text-3)]">AI Validation Anomalies</div>
                                   <div className="text-sm font-bold text-[var(--text-1)]">
-                                    {riskScore.score_breakdown?.validationScore || 0} pts <span className="text-[10px] text-[var(--text-3)]">(max 30)</span>
+                                    {riskScore.score_breakdown?.validationScore || 0} pts
                                   </div>
                                 </div>
                                 <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]/50">
                                   <div className="text-[10px] text-[var(--text-3)]">Biometric Consistency</div>
                                   <div className="text-sm font-bold text-[var(--text-1)]">
-                                    {riskScore.score_breakdown?.biometricScore || 0} pts <span className="text-[10px] text-[var(--text-3)]">(max 20)</span>
+                                    {riskScore.score_breakdown?.biometricScore || 0} pts
                                   </div>
                                 </div>
                                 <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]/50">
                                   <div className="text-[10px] text-[var(--text-3)]">OCR & Scan Quality</div>
                                   <div className="text-sm font-bold text-[var(--text-1)]">
-                                    {riskScore.score_breakdown?.ocrQualityScore || 0} pts <span className="text-[10px] text-[var(--text-3)]">(max 10)</span>
+                                    {riskScore.score_breakdown?.ocrQualityScore || 0} pts · quality is review-only
                                   </div>
                                 </div>
                               </div>
                             </div>
+
+                            {riskScore.score_breakdown?.evidenceBlocks && (
+                              <div className="space-y-1.5 rounded-lg border border-[var(--border)] p-3 text-[11px]">
+                                {riskScore.score_breakdown.evidenceBlocks.map((block) => (
+                                  <div key={block.name} className="flex items-start justify-between gap-3">
+                                    <span className="font-bold uppercase text-[var(--text-2)]">{block.name.replace(/_/g, ' ')}</span>
+                                    <span className="text-right text-[var(--text-3)]">{block.reason}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
 
                             <div className="p-3 bg-[var(--surface-alt)] rounded-lg border border-[var(--border)] text-[11px] leading-relaxed">
                               <span className="text-[10px] text-[var(--text-3)] uppercase block mb-1 font-bold">Assessment Explanation</span>

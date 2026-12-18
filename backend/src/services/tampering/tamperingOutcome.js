@@ -15,6 +15,9 @@ export function resolveTamperingOutcome(tampering) {
     || tampering.semanticTamperSignals
     || metadata.semanticTamperSignals
     || [];
+  if (Array.isArray(semanticSignals) && semanticSignals.some((signal) => signal?.confirmed === true)) {
+    return { outcome: 'TAMPERED', source: 'confirmed_semantic_evidence' };
+  }
   const explicit = String(
     tampering.outcome
       || tampering.tampering_outcome
@@ -70,6 +73,7 @@ export function classifyScreeningVerdict({
   hasWatchlistHit = false,
   hasDocTypeMismatch = false,
   hasCriticalValidationFailure = false,
+  requiresManualReview = false,
   faceStatus = null,
   riskScore = 0,
 }) {
@@ -87,8 +91,9 @@ export function classifyScreeningVerdict({
   if (
     tamperingOutcome === 'SUSPICIOUS'
       || tamperingOutcome === 'INCONCLUSIVE'
+      || requiresManualReview
       || Number(riskScore) >= 25
-      || faceStatus === 'INCONCLUSIVE'
+      || ['INCONCLUSIVE', 'LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE'].includes(faceStatus)
   ) {
     return 'REVIEW_REQUIRED';
   }

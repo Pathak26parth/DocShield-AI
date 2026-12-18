@@ -1,0 +1,41 @@
+{
+  "version": "risk_v1",
+  "calibration_status": "uncalibrated_fallback",
+  "aggregation": "maximum_independent_block_score",
+  "score_semantics": "uncalibrated_ordinal_index",
+  "dataset_kind": "unavailable",
+  "reason": "No real, source-grouped end-to-end genuine and tampered set is available to fit or validate risk calibration. These legacy point caps and level boundaries are retained only as a labeled fallback; they are not probabilities.",
+  "fallback": {
+    "component_caps": {
+      "tampering": 40,
+      "validation": 45,
+      "biometric": 20,
+      "ocr_quality": 10
+    },
+    "risk_level_boundaries": {
+      "medium": 25,
+      "high": 50,
+      "critical": 75
+    },
+    "terminal_outcome_scores": {
+      "TAMPERED": 100,
+      "CONFIRMED_SEMANTIC": 100
+    },
+    "validation_points": {
+      "analysis": { "CRITICAL": 25, "HIGH": 15, "MEDIUM": 8, "LOW": 2 },
+      "standards": { "CRITICAL": 35, "HIGH": 20, "MEDIUM": 10, "LOW": 0 }
+    },
+    "biometric_points": {
+      "NO_MATCH": 20,
+      "NO_FACE_DETECTED": 12
+    },
+    "ocr_quality": {
+      "low_confidence_boundary": 0.70,
+      "medium_confidence_boundary": 0.85,
+      "low_points": 10,
+      "medium_points": 5,
+      "missing_extraction_points": 5
+    }
+  },
+  "learned_model": null
+}

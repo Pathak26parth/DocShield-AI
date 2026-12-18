@@ -38,6 +38,7 @@ test('failed MRZ checksum alone is represented as medium semantic evidence', () 
   assert.equal(result.semanticTamperSignals[0].code, 'ICAO_9303_CHECKSUM_FAILURE');
   assert.equal(result.semanticTamperSignals[0].severity, 'MEDIUM');
   assert.equal(result.semanticTamperSignals[0].score, 0.55);
+  assert.equal(result.semanticTamperSignals[0].confirmed, true);
 });
 
 test('OCR confusions do not create a visual versus MRZ mismatch', () => {

@@ -16,6 +16,17 @@ test('semantic evidence prevents an explicit GENUINE result from passing', () =>
   assert.equal(result.outcome, 'SUSPICIOUS');
 });
 
+test('only explicitly confirmed semantic evidence produces TAMPERED', () => {
+  assert.equal(resolveTamperingOutcome({
+    outcome: 'GENUINE',
+    semantic_tamper_signals: [{ code: 'MRZ_VIZ_MISMATCH', confirmed: false }],
+  }).outcome, 'SUSPICIOUS');
+  assert.equal(resolveTamperingOutcome({
+    outcome: 'GENUINE',
+    semantic_tamper_signals: [{ code: 'ICAO_9303_CHECKSUM_FAILURE', confirmed: true }],
+  }).outcome, 'TAMPERED');
+});
+
 test('legacy high-risk score maps to review, not automatic tampered', () => {
   const result = resolveTamperingOutcome({
     has_tampering_detected: true,
@@ -39,6 +50,10 @@ test('tampering rejects only with explicit TAMPERED outcome', () => {
   assert.equal(classifyScreeningVerdict({ tamperingOutcome: 'INCONCLUSIVE', nonTamperingRiskScore: 0 }), 'REVIEW_REQUIRED');
   assert.equal(classifyScreeningVerdict({ tamperingOutcome: 'TAMPERED', nonTamperingRiskScore: 0 }), 'REJECTED');
   assert.equal(classifyScreeningVerdict({ tamperingOutcome: 'GENUINE', nonTamperingRiskScore: 0 }), 'PASSED');
+});
+
+test('manual review requirement does not become a fraud rejection', () => {
+  assert.equal(classifyScreeningVerdict({ tamperingOutcome: 'GENUINE', requiresManualReview: true }), 'REVIEW_REQUIRED');
 });
 
 test('independent non-tampering security failures can still reject', () => {

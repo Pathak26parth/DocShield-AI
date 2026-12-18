@@ -143,7 +143,7 @@ export const ScannerPage: React.FC = () => {
   };
 
   // Run On-Demand Live Face Verification against current document
-  const handleRunLiveFaceVerification = async (base64Image: string, livenessData?: any) => {
+  const handleRunLiveFaceVerification = async (base64Image: string, livenessCapture?: any) => {
     if (!createdDocId) {
       setFacePreview(base64Image);
       return;
@@ -153,16 +153,22 @@ export const ScannerPage: React.FC = () => {
     setIsVerifyingFace(true);
     setFaceVerifyError(null);
     addLog(`[BIOMETRICS] Initiating Module 4: 1:1 ArcFace verification against document portrait...`);
-    if (livenessData) {
-      addLog(`[LIVENESS] Active challenge status: ${livenessData.status} (${Math.round((livenessData.confidence || 0.94) * 100)}%) - Completed: ${livenessData.stages_completed?.join(' → ')}`);
+    if (livenessCapture) {
+      addLog('[LIVENESS] Submitting the captured challenge sequence for server verification...');
     }
 
     try {
       const result = await faceVerificationApi.verifyFace(createdDocId, {
         referenceFaceBase64: base64Image,
-        livenessResult: livenessData,
+        livenessChallengeId: livenessCapture?.challengeId,
+        livenessNonce: livenessCapture?.nonce,
+        livenessVideoBase64: livenessCapture?.videoBase64,
       });
       setFaceVerification(result);
+      const serverLiveness = result.metadata?.liveness;
+      if (serverLiveness) {
+        addLog(`[LIVENESS] Server verdict: ${serverLiveness.status}${serverLiveness.reason_code ? ` (${serverLiveness.reason_code})` : ''}${serverLiveness.reason ? ` — ${serverLiveness.reason}` : ''}`);
+      }
       if (result.status === 'NO_FACE_DETECTED') {
         setFaceVerifyError(result.metadata?.rejectionReason || 'No face detected in the document portrait.');
       }
@@ -721,12 +727,19 @@ export const ScannerPage: React.FC = () => {
     ]
   };
 
+  const scoreBreakdown = riskScore?.score_breakdown;
   const isRejected =
-    (riskScore && riskScore.risk_score >= 50) ||
     (screening && screening.verdict === 'REJECTED') ||
+    scoreBreakdown?.tamperingOutcome === 'TAMPERED' ||
+    scoreBreakdown?.semanticOverride?.applied === true ||
     (pipelineResult?.pipeline_status === 'stopped') ||
     isDocTypeMismatch();
-  const isReview = !isRejected && ((riskScore && riskScore.risk_score >= 25) || (screening && screening.verdict === 'REVIEW_REQUIRED'));
+  const isReview = !isRejected && (
+    (riskScore && riskScore.risk_score >= 25)
+      || screening?.verdict === 'REVIEW_REQUIRED'
+      || scoreBreakdown?.tamperingOutcome === 'INCONCLUSIVE'
+      || scoreBreakdown?.qualityReview?.required === true
+  );
   const verdict = isRejected ? 'REJECTED' : isReview ? 'REVIEW_REQUIRED' : (screening?.verdict || 'PASSED');
   const risk = screening?.overall_risk_score ?? (riskScore?.risk_score ?? 0);
   const verdictColor = verdict === 'PASSED' ? 'var(--safe)' : verdict === 'REVIEW_REQUIRED' ? 'var(--warning)' : 'var(--threat)';
@@ -736,6 +749,7 @@ export const ScannerPage: React.FC = () => {
       {/* Live Camera Modal */}
       <CameraCapture
         isOpen={isCameraOpen}
+        documentId={createdDocId || undefined}
         onClose={() => setIsCameraOpen(false)}
         onCapture={handleCameraCapture}
         title="Live Traveler Biometric Verification"
@@ -1088,9 +1102,14 @@ export const ScannerPage: React.FC = () => {
 
                         <div className="text-3xl font-bold font-mono" style={{ color: verdictColor }}>
                           <CountUp value={risk} />
-                          <span className="text-sm text-[var(--text-3)] font-normal"> / 100 Risk Score</span>
+                          <span className="text-sm text-[var(--text-3)] font-normal"> / 100 Risk Index</span>
                         </div>
                         <p className="text-xs text-[var(--text-2)] mt-1 font-mono">{screening?.summary || 'Screening intelligence completed.'}</p>
+                        <p className="text-[10px] text-[var(--warning)] mt-1 font-mono">
+                          {scoreBreakdown?.calibrationStatus === 'uncalibrated_fallback'
+                            ? 'Risk index is an uncalibrated ordinal score, not a probability. Confirmed tampering and review status drive the verdict.'
+                            : ''}
+                        </p>
                       </div>
 
                       <SecurityRing
@@ -1105,22 +1124,32 @@ export const ScannerPage: React.FC = () => {
                     {/* Multi-Factor Score Breakdown */}
                     <div className="grid grid-cols-4 gap-2 pt-3 border-t border-[var(--border)] text-center text-xs font-mono">
                       <div className="p-2 rounded bg-[var(--surface)]">
-                        <span className="text-[9px] text-[var(--text-3)] block">TAMPERING (40)</span>
+                        <span className="text-[9px] text-[var(--text-3)] block">TAMPERING</span>
                         <span className="font-bold text-[var(--text-1)]">{riskScore?.score_breakdown.tamperingScore ?? 0} pts</span>
                       </div>
                       <div className="p-2 rounded bg-[var(--surface)]">
-                        <span className="text-[9px] text-[var(--text-3)] block">VALIDATION (45)</span>
+                        <span className="text-[9px] text-[var(--text-3)] block">VALIDATION</span>
                         <span className="font-bold text-[var(--text-1)]">{riskScore?.score_breakdown.validationScore ?? 0} pts</span>
                       </div>
                       <div className="p-2 rounded bg-[var(--surface)]">
-                        <span className="text-[9px] text-[var(--text-3)] block">BIOMETRIC (20)</span>
+                        <span className="text-[9px] text-[var(--text-3)] block">BIOMETRIC</span>
                         <span className="font-bold text-[var(--text-1)]">{riskScore?.score_breakdown.biometricScore ?? 0} pts</span>
                       </div>
                       <div className="p-2 rounded bg-[var(--surface)]">
-                        <span className="text-[9px] text-[var(--text-3)] block">OCR QUALITY (10)</span>
+                        <span className="text-[9px] text-[var(--text-3)] block">OCR QUALITY · REVIEW ONLY</span>
                         <span className="font-bold text-[var(--text-1)]">{riskScore?.score_breakdown.ocrQualityScore ?? 0} pts</span>
                       </div>
                     </div>
+                    {scoreBreakdown?.evidenceBlocks && (
+                      <div className="mt-3 space-y-1.5 border-t border-[var(--border)] pt-3 text-[10px] font-mono">
+                        {scoreBreakdown.evidenceBlocks.map((block) => (
+                          <div key={block.name} className="flex justify-between gap-3">
+                            <span className="shrink-0 font-bold uppercase text-[var(--text-2)]">{block.name.replace(/_/g, ' ')} · {block.score}</span>
+                            <span className="text-right text-[var(--text-3)]">{block.reason}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </Card>
                 )}
 
@@ -1671,13 +1700,21 @@ export const ScannerPage: React.FC = () => {
                       <div className="flex items-center gap-2">
                         {faceVerification?.metadata?.liveness && (
                           <Badge
-                            variant={faceVerification.metadata.liveness.status === 'PASS' ? 'safe' : 'threat'}
+                            variant={
+                              faceVerification.metadata.liveness.status === 'PASS'
+                                ? 'safe'
+                                : ['LIVENESS_FAILED', 'FAIL'].includes(faceVerification.metadata.liveness.status)
+                                  ? 'threat'
+                                  : 'warning'
+                            }
                             size="sm"
                             dot
                           >
                             {faceVerification.metadata.liveness.status === 'PASS'
-                              ? `✓ LIVENESS PASS (${Math.round((faceVerification.metadata.liveness.confidence ?? 0.94) * 100)}%)`
-                              : '⛔ LIVENESS FAILED'}
+                              ? '✓ SERVER VERIFIED LIVENESS'
+                              : ['LIVENESS_FAILED', 'FAIL'].includes(faceVerification.metadata.liveness.status)
+                                ? '⛔ LIVENESS FAILED · NO MATCH'
+                                : '⚠ LIVENESS INCONCLUSIVE · RETAKE OR REVIEW'}
                           </Badge>
                         )}
                         <Badge
@@ -1699,6 +1736,10 @@ export const ScannerPage: React.FC = () => {
                               ? '⛔ NO MATCH / MISMATCH'
                               : faceVerification?.status === 'NO_FACE_DETECTED'
                                 ? '⚠ NO FACE DETECTED'
+                              : faceVerification?.status === 'LIVENESS_FAILED'
+                                ? '⛔ LIVENESS FAILED · NO MATCH'
+                                : faceVerification?.status === 'LIVENESS_INCONCLUSIVE'
+                                  ? '⚠ LIVENESS INCONCLUSIVE · RETAKE OR REVIEW'
                                 : phase === 'ready_for_biometrics'
                                   ? 'UNLOCKED / WAITING'
                                   : faceVerification?.status || 'PENDING'}
@@ -1708,9 +1749,9 @@ export const ScannerPage: React.FC = () => {
 
                     {/* Error Banner */}
                     {(faceVerifyError || (faceVerification?.metadata?.rejectionReason && faceVerification?.status !== 'MATCH')) && (
-                      <div className="p-3 rounded-lg bg-[var(--threat)]/10 border border-[var(--threat)]/30 text-xs text-[var(--threat)] font-mono flex items-center justify-between">
+                      <div className={`p-3 rounded-lg border text-xs font-mono flex items-center justify-between ${['LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification?.status || '') ? 'bg-[var(--warning)]/10 border-[var(--warning)]/30 text-[var(--warning)]' : 'bg-[var(--threat)]/10 border-[var(--threat)]/30 text-[var(--threat)]'}`}>
                         <span>
-                          {faceVerifyError || faceVerification?.metadata?.rejectionReason || 'Face verification rejected.'}
+                          {faceVerifyError || faceVerification?.metadata?.liveness?.reason || faceVerification?.metadata?.rejectionReason || 'Face verification rejected.'}
                         </span>
                         {faceVerifyError && (
                           <Button size="sm" variant="ghost" onClick={() => setFaceVerifyError(null)}>Dismiss</Button>
@@ -1806,6 +1847,12 @@ export const ScannerPage: React.FC = () => {
                             {faceVerification?.metadata?.liveness && (
                               <span className="text-[9px] font-mono mt-0.5 text-[var(--text-3)]">
                                 Liveness: {faceVerification.metadata.liveness.status}
+                                {faceVerification.metadata.liveness.reason_code ? ` · ${faceVerification.metadata.liveness.reason_code}` : ''}
+                              </span>
+                            )}
+                            {faceVerification?.metadata?.liveness?.retake_hint && (
+                              <span className="text-[9px] font-mono mt-1 text-[var(--warning)]">
+                                {faceVerification.metadata.liveness.retake_hint}
                               </span>
                             )}
                           </div>
@@ -1827,7 +1874,9 @@ export const ScannerPage: React.FC = () => {
                                         : 'var(--text-1)',
                                 }}
                               >
-                                {faceVerification ? `${(faceVerification.similarity_score * 100).toFixed(1)}%` : '—'}
+                                {faceVerification && !['LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification.status)
+                                  ? `${(faceVerification.similarity_score * 100).toFixed(1)}%`
+                                  : 'Not run'}
                               </span>
                               <span className="text-[10px] text-[var(--text-3)] font-mono">
                                 (Threshold: {((faceVerification?.match_threshold ?? 0.45) * 100).toFixed(1)}%)
@@ -1858,7 +1907,7 @@ export const ScannerPage: React.FC = () => {
                             <div className="p-1.5 rounded bg-[var(--surface)]">
                               <span className="text-[var(--text-3)] block">CONFIDENCE</span>
                               <span className="font-bold text-[var(--text-1)]">
-                                {faceVerification?.confidence ? `${(faceVerification.confidence * 100).toFixed(0)}%` : '92%'}
+                                {faceVerification?.confidence ? `${(faceVerification.confidence * 100).toFixed(0)}%` : '—'}
                               </span>
                             </div>
                             <div className="p-1.5 rounded bg-[var(--surface)]">

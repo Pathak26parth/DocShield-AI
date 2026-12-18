@@ -87,22 +87,26 @@ export class ScreeningService {
     const semanticRules = new Set(semanticSignals.map((signal) => signal.code).filter(Boolean));
     const validationFindings = validationResult?.findings || [];
     const nonSemanticFindings = validationFindings.filter((finding) => !semanticRules.has(finding.rule));
-    const hasCriticalValidationFailure = Boolean(
-      validationResult && !validationResult.isValid
-        && (validationFindings.length === 0 || nonSemanticFindings.length > 0),
-    );
-    const hasDocTypeMismatch = validationResult?.findings?.some(f => f.rule === 'DOCUMENT_TYPE_MISMATCH' || f.rule?.includes('MISSING_'));
+    const hasCriticalValidationFailure = nonSemanticFindings.some((finding) => ['CRITICAL', 'HIGH'].includes(finding.severity));
+    const hasDocTypeMismatch = validationResult?.findings?.some((f) => f.rule === 'DOCUMENT_TYPE_MISMATCH');
     const tamperingDecision = resolveTamperingOutcome(tampering);
     const riskScore = Number(riskRecord.risk_score ?? riskRecord.riskScore ?? 0);
     const riskBreakdown = riskRecord.score_breakdown || riskRecord.scoreBreakdown || {};
     const tamperingPoints = Number(riskBreakdown.tamperingScore ?? riskBreakdown.tampering_score ?? 0);
     const nonTamperingRiskScore = Math.max(0, riskScore - tamperingPoints);
+    const requiresManualReview = Boolean(
+      (validationResult && !validationResult.isValid)
+        || riskBreakdown.qualityReview?.required
+        || tamperingDecision.outcome === 'INCONCLUSIVE'
+        || ['INCONCLUSIVE', 'LIVENESS_INCONCLUSIVE', 'LIVENESS_FAILED'].includes(faceVerification?.status),
+    );
     verdict = classifyScreeningVerdict({
       tamperingOutcome: tamperingDecision.outcome,
       nonTamperingRiskScore,
       hasWatchlistHit,
       hasDocTypeMismatch,
       hasCriticalValidationFailure,
+      requiresManualReview,
       faceStatus: faceVerification?.status,
       riskScore,
     });
@@ -132,6 +136,7 @@ export class ScreeningService {
     // A. Validation & Watchlist factors
     if (validationResult && validationResult.findings) {
       for (const vf of validationResult.findings) {
+        if (semanticRules.has(vf.rule)) continue;
         factorsToCreate.push({
           category: 'COMPLIANCE',
           severity: vf.severity,
@@ -160,6 +165,7 @@ export class ScreeningService {
     // C. AI findings factors
     if (analysis && analysis.findings) {
       for (const f of analysis.findings) {
+        if (semanticRules.has(f.rule)) continue;
         factorsToCreate.push({
           category: 'IDENTITY',
           severity: f.severity,
@@ -172,7 +178,8 @@ export class ScreeningService {
     }
 
     // D. Biometric factors
-    if (faceVerification && faceVerification.status !== 'MATCH') {
+    if (faceVerification && faceVerification.status !== 'MATCH'
+      && !['LIVENESS_INCONCLUSIVE', 'LIVENESS_FAILED', 'INCONCLUSIVE'].includes(faceVerification.status)) {
       factorsToCreate.push({
         category: 'BIOMETRIC',
         severity: faceVerification.status === 'NO_MATCH' ? 'CRITICAL' : 'MEDIUM',
