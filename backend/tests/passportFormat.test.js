@@ -1,7 +1,8 @@
-import { test, describe } from 'node:test';
+import { test, describe, after } from 'node:test';
 import assert from 'node:assert';
 import { PassportParser } from '../src/services/parsers/passportParser.js';
 import { DocumentValidationService } from '../src/services/validation/documentValidation.service.js';
+import { db } from '../src/database/db.js';
 
 describe('Indian Passport Parser & Validation (Old and New Formats)', () => {
   const validationService = new DocumentValidationService();
@@ -246,4 +247,8 @@ E7251023<2IND8101246M13111303<<<<<<<<<<<<<<2
     assert.strictEqual(result.isValid, true);
     assert.strictEqual(result.checks.crossFieldConsistency.status, 'CONSISTENT');
   });
+});
+
+after(async () => {
+  await db.close();
 });

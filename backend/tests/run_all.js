@@ -3,6 +3,7 @@ import { spawnSync } from 'child_process';
 
 const testFiles = [
   'tests/encryption.test.js',
+  'tests/admin.test.js',
   'tests/auth.test.js',
   'tests/organization.test.js',
   'tests/document.test.js',
@@ -12,6 +13,9 @@ const testFiles = [
   'tests/faceVerification.test.js',
   'tests/risk.test.js',
   'tests/screening.test.js',
+  'tests/semanticTampering.test.js',
+  'tests/tamperingOutcome.test.js',
+  'tests/livenessChallenge.test.js',
   'tests/watchlist.test.js',
   'tests/passportFormat.test.js',
   'tests/visaMrz.test.js',

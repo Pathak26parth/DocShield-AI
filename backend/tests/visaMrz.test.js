@@ -1,8 +1,9 @@
 // backend/tests/visaMrz.test.js
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert';
 import { VisaParser } from '../src/services/parsers/visaParser.js';
 import { documentValidationService } from '../src/services/validation/documentValidation.service.js';
+import { db } from '../src/database/db.js';
 
 test('Visa MRZ Parser & Validation Suite', async (t) => {
   await t.test('VisaParser decodes valid MRV-A (44 chars) and verifies 7-3-1 checksums', () => {
@@ -144,4 +145,8 @@ V<INDDOE<<JOHN<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
     assert.ok(result.findings.some((f) => f.rule === 'VISUAL_MRZ_NUMBER_MISMATCH'));
     assert.strictEqual(result.checks.crossFieldConsistency.status, 'MISMATCH');
   });
+});
+
+after(async () => {
+  await db.close();
 });
