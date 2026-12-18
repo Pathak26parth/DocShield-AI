@@ -52,30 +52,26 @@ export class DocumentRepository {
       INNER JOIN users u ON d.uploaded_by = u.id
       INNER JOIN organizations o ON d.organization_id = o.id
       LEFT JOIN document_versions dv ON d.id = dv.document_id AND d.current_version = dv.version_number
-      LEFT JOIN (
-        SELECT ta1.* FROM tampering_analyses ta1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM tampering_analyses GROUP BY document_id
-        ) ta_max ON ta1.document_id = ta_max.document_id AND ta1.created_at = ta_max.max_created
-      ) ta ON d.id = ta.document_id
-      LEFT JOIN (
-        SELECT rs1.* FROM document_risk_scores rs1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM document_risk_scores GROUP BY document_id
-        ) rs_max ON rs1.document_id = rs_max.document_id AND rs1.created_at = rs_max.max_created
-      ) rs ON d.id = rs.document_id
-      LEFT JOIN (
-        SELECT ds1.* FROM document_screenings ds1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM document_screenings GROUP BY document_id
-        ) ds_max ON ds1.document_id = ds_max.document_id AND ds1.created_at = ds_max.max_created
-      ) ds ON d.id = ds.document_id
-      LEFT JOIN (
-        SELECT fv1.* FROM face_verifications fv1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM face_verifications GROUP BY document_id
-        ) fv_max ON fv1.document_id = fv_max.document_id AND fv1.created_at = fv_max.max_created
-      ) fv ON d.id = fv.document_id
+      LEFT JOIN tampering_analyses ta ON ta.id = (
+        SELECT ta1.id FROM tampering_analyses ta1 FORCE INDEX (idx_tampering_doc_org_created)
+        WHERE ta1.document_id = d.id AND ta1.organization_id = d.organization_id
+        ORDER BY ta1.created_at DESC, ta1.id DESC LIMIT 1
+      )
+      LEFT JOIN document_risk_scores rs ON rs.id = (
+        SELECT rs1.id FROM document_risk_scores rs1 FORCE INDEX (idx_risk_doc_org_created)
+        WHERE rs1.document_id = d.id AND rs1.organization_id = d.organization_id
+        ORDER BY rs1.created_at DESC, rs1.id DESC LIMIT 1
+      )
+      LEFT JOIN document_screenings ds ON ds.id = (
+        SELECT ds1.id FROM document_screenings ds1 FORCE INDEX (idx_screening_doc_org_created)
+        WHERE ds1.document_id = d.id AND ds1.organization_id = d.organization_id
+        ORDER BY ds1.created_at DESC, ds1.id DESC LIMIT 1
+      )
+      LEFT JOIN face_verifications fv ON fv.id = (
+        SELECT fv1.id FROM face_verifications fv1 FORCE INDEX (idx_face_doc_org_created)
+        WHERE fv1.document_id = d.id AND fv1.organization_id = d.organization_id
+        ORDER BY fv1.created_at DESC, fv1.id DESC LIMIT 1
+      )
       WHERE d.id = ? AND d.status != 'DELETED'
     `;
     const params = [id];
@@ -93,7 +89,45 @@ export class DocumentRepository {
   }
 
   async listByOrganization(organizationId, params = {}) {
-    let sql = `
+    const queryParams = [organizationId];
+    let filtersSql = `WHERE d.organization_id = ? AND d.status != 'DELETED'`;
+
+    if (params.search) {
+      filtersSql += ' AND (d.name LIKE ? OR d.original_filename LIKE ? OR d.description LIKE ?)';
+      queryParams.push(`%${params.search}%`, `%${params.search}%`, `%${params.search}%`);
+    }
+
+    if (params.documentType) {
+      filtersSql += ' AND d.document_type = ?';
+      queryParams.push(params.documentType);
+    }
+
+    if (params.status) {
+      filtersSql += ' AND d.status = ?';
+      queryParams.push(params.status);
+    }
+
+    if (params.processingStatus) {
+      filtersSql += ' AND d.processing_status = ?';
+      queryParams.push(params.processingStatus);
+    }
+
+    const page = parseInt(params.page, 10) || 1;
+    const limit = parseInt(params.limit, 10) || 20;
+    const offset = (page - 1) * limit;
+
+    // Count only the filtered documents; the prior count wrapped the full
+    // analytics join and its global GROUP BY subqueries, forcing MySQL to sort
+    // large result sets before it could return a small page.
+    const countSql = `SELECT COUNT(*) AS total FROM documents d ${filtersSql}`;
+    const countRes = await db.queryOne(countSql, queryParams);
+    const total = countRes ? countRes.total : 0;
+
+    // Materialize the page of documents first. The correlated lookups then use
+    // the per-document latest-row indexes rather than grouping every tenant's
+    // screening history on each list request.
+    const pageSql = `SELECT d.* FROM documents d ${filtersSql} ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?`;
+    const sql = `
       SELECT d.*, u.name AS uploader_name, u.email AS uploader_email,
              dv.checksum AS current_checksum,
              COALESCE(ta.has_tampering_detected, FALSE) AS has_tampering,
@@ -106,72 +140,33 @@ export class DocumentRepository {
              fv.status AS face_status,
              fv.confidence AS face_confidence,
              fv.similarity_score AS face_similarity_score
-      FROM documents d
+      FROM (${pageSql}) d
       INNER JOIN users u ON d.uploaded_by = u.id
       LEFT JOIN document_versions dv ON d.id = dv.document_id AND d.current_version = dv.version_number
-      LEFT JOIN (
-        SELECT ta1.* FROM tampering_analyses ta1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM tampering_analyses GROUP BY document_id
-        ) ta_max ON ta1.document_id = ta_max.document_id AND ta1.created_at = ta_max.max_created
-      ) ta ON d.id = ta.document_id
-      LEFT JOIN (
-        SELECT rs1.* FROM document_risk_scores rs1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM document_risk_scores GROUP BY document_id
-        ) rs_max ON rs1.document_id = rs_max.document_id AND rs1.created_at = rs_max.max_created
-      ) rs ON d.id = rs.document_id
-      LEFT JOIN (
-        SELECT ds1.* FROM document_screenings ds1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM document_screenings GROUP BY document_id
-        ) ds_max ON ds1.document_id = ds_max.document_id AND ds1.created_at = ds_max.max_created
-      ) ds ON d.id = ds.document_id
-      LEFT JOIN (
-        SELECT fv1.* FROM face_verifications fv1
-        INNER JOIN (
-          SELECT document_id, MAX(created_at) as max_created FROM face_verifications GROUP BY document_id
-        ) fv_max ON fv1.document_id = fv_max.document_id AND fv1.created_at = fv_max.max_created
-      ) fv ON d.id = fv.document_id
-      WHERE d.organization_id = ? AND d.status != 'DELETED'
+      LEFT JOIN tampering_analyses ta ON ta.id = (
+        SELECT ta1.id FROM tampering_analyses ta1 FORCE INDEX (idx_tampering_doc_org_created)
+        WHERE ta1.document_id = d.id AND ta1.organization_id = d.organization_id
+        ORDER BY ta1.created_at DESC, ta1.id DESC LIMIT 1
+      )
+      LEFT JOIN document_risk_scores rs ON rs.id = (
+        SELECT rs1.id FROM document_risk_scores rs1 FORCE INDEX (idx_risk_doc_org_created)
+        WHERE rs1.document_id = d.id AND rs1.organization_id = d.organization_id
+        ORDER BY rs1.created_at DESC, rs1.id DESC LIMIT 1
+      )
+      LEFT JOIN document_screenings ds ON ds.id = (
+        SELECT ds1.id FROM document_screenings ds1 FORCE INDEX (idx_screening_doc_org_created)
+        WHERE ds1.document_id = d.id AND ds1.organization_id = d.organization_id
+        ORDER BY ds1.created_at DESC, ds1.id DESC LIMIT 1
+      )
+      LEFT JOIN face_verifications fv ON fv.id = (
+        SELECT fv1.id FROM face_verifications fv1 FORCE INDEX (idx_face_doc_org_created)
+        WHERE fv1.document_id = d.id AND fv1.organization_id = d.organization_id
+        ORDER BY fv1.created_at DESC, fv1.id DESC LIMIT 1
+      )
+      ORDER BY d.created_at DESC, d.id DESC
     `;
-    const queryParams = [organizationId];
 
-    if (params.search) {
-      sql += ' AND (d.name LIKE ? OR d.original_filename LIKE ? OR d.description LIKE ?)';
-      queryParams.push(`%${params.search}%`, `%${params.search}%`, `%${params.search}%`);
-    }
-
-    if (params.documentType) {
-      sql += ' AND d.document_type = ?';
-      queryParams.push(params.documentType);
-    }
-
-    if (params.status) {
-      sql += ' AND d.status = ?';
-      queryParams.push(params.status);
-    }
-
-    if (params.processingStatus) {
-      sql += ' AND d.processing_status = ?';
-      queryParams.push(params.processingStatus);
-    }
-
-    sql += ' ORDER BY d.created_at DESC';
-
-    const page = parseInt(params.page, 10) || 1;
-    const limit = parseInt(params.limit, 10) || 20;
-    const offset = (page - 1) * limit;
-
-    // Count
-    const countSql = `SELECT COUNT(*) AS total FROM (${sql}) AS sub;`;
-    const countRes = await db.queryOne(countSql, queryParams);
-    const total = countRes ? countRes.total : 0;
-
-    sql += ` LIMIT ? OFFSET ?;`;
-    queryParams.push(limit, offset);
-
-    const rows = await db.query(sql, queryParams);
+    const rows = await db.query(sql, [...queryParams, limit, offset]);
 
     return {
       data: rows,
