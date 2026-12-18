@@ -117,7 +117,7 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     setTimeout(() => process.exit(0), 50);
   });
 
-  test('1. Same Person / Genuine Subject -> MATCH with Liveness PASS', async () => {
+  test('1. Client-supplied PASS assertion and selfie never bypass server liveness', async () => {
     const res = await fetch(`${baseUrl}/documents/${createdDocId}/face-verification`, {
       method: 'POST',
       headers: {
@@ -127,6 +127,7 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
       },
       body: JSON.stringify({
         referenceFaceBase64: genuineLiveBase64,
+        livenessResult: { status: 'PASS', confidence: 1, stages_completed: ['CENTER', 'TURN_LEFT', 'TURN_RIGHT'] },
       }),
     });
 
@@ -134,13 +135,15 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     assert.strictEqual(res.status, 200);
     assert.strictEqual(data.success, true);
     assert.ok(data.data.faceVerification.id);
-    assert.strictEqual(data.data.faceVerification.status, 'MATCH');
-    assert.strictEqual(data.data.faceVerification.face_detected_in_doc, true);
-    assert.ok(data.data.faceVerification.similarity_score >= 0.70);
-    assert.strictEqual(data.data.faceVerification.metadata.liveness.status, 'PASS');
+    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
+    assert.strictEqual(data.data.faceVerification.face_detected_in_doc, false);
+    assert.strictEqual(data.data.faceVerification.similarity_score, 0);
+    assert.strictEqual(data.data.faceVerification.metadata.liveness.status, 'LIVENESS_INCONCLUSIVE');
+    assert.strictEqual(data.data.faceVerification.metadata.liveness.reason_code, 'CLIENT_ASSERTION_IGNORED');
+    assert.strictEqual(data.data.faceVerification.metadata.client_reference_ignored, true);
   });
 
-  test('2. Different Person / Imposter Subject -> NO_MATCH / MISMATCH', async () => {
+  test('2. Simulated mismatch cannot reach ArcFace without server-verified liveness', async () => {
     const res = await fetch(`${baseUrl}/documents/${createdDocId}/face-verification`, {
       method: 'POST',
       headers: {
@@ -156,11 +159,11 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
-    assert.strictEqual(data.data.faceVerification.status, 'NO_MATCH');
-    assert.ok(data.data.faceVerification.similarity_score < 0.45);
+    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
+    assert.strictEqual(data.data.faceVerification.similarity_score, 0);
   });
 
-  test('3. No Face Detected -> NO_FACE_DETECTED', async () => {
+  test('3. Face status is inconclusive until server liveness is verified', async () => {
     const res = await fetch(`${baseUrl}/documents/${createdDocId}/face-verification`, {
       method: 'POST',
       headers: {
@@ -175,12 +178,12 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
-    assert.strictEqual(data.data.faceVerification.status, 'NO_FACE_DETECTED');
+    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
     assert.strictEqual(data.data.faceVerification.face_detected_in_doc, false);
     assert.strictEqual(data.data.faceVerification.similarity_score, 0);
   });
 
-  test('4. Multiple Faces in Scene -> INCONCLUSIVE with MULTIPLE_FACES_DETECTED', async () => {
+  test('4. Multiple-face simulation cannot bypass the liveness gate', async () => {
     const res = await fetch(`${baseUrl}/documents/${createdDocId}/face-verification`, {
       method: 'POST',
       headers: {
@@ -196,12 +199,11 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
-    assert.strictEqual(data.data.faceVerification.status, 'INCONCLUSIVE');
-    assert.strictEqual(data.data.faceVerification.metadata.face_count.live, 2);
-    assert.strictEqual(data.data.faceVerification.metadata.rejectionError.code, 'MULTIPLE_FACES_DETECTED');
+    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
+    assert.strictEqual(data.data.faceVerification.metadata.face_count.live, 0);
   });
 
-  test('5. Poor Quality / Blurry Image -> INCONCLUSIVE with POOR_IMAGE_QUALITY', async () => {
+  test('5. Poor-quality simulation cannot bypass the liveness gate', async () => {
     const res = await fetch(`${baseUrl}/documents/${createdDocId}/face-verification`, {
       method: 'POST',
       headers: {
@@ -217,11 +219,11 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
-    assert.strictEqual(data.data.faceVerification.status, 'INCONCLUSIVE');
-    assert.strictEqual(data.data.faceVerification.metadata.rejectionError.code, 'POOR_IMAGE_QUALITY');
+    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
+    assert.strictEqual(data.data.faceVerification.similarity_score, 0);
   });
 
-  test('6. Active Liveness Failure -> Verification Rejected with Liveness FAIL', async () => {
+  test('6. Active Liveness Failure -> LIVENESS_FAILED and no face match', async () => {
     const res = await fetch(`${baseUrl}/documents/${createdDocId}/face-verification`, {
       method: 'POST',
       headers: {
@@ -237,12 +239,12 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
-    assert.strictEqual(data.data.faceVerification.status, 'NO_MATCH');
-    assert.strictEqual(data.data.faceVerification.metadata.liveness.status, 'FAIL');
+    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_FAILED');
+    assert.strictEqual(data.data.faceVerification.metadata.liveness.status, 'LIVENESS_FAILED');
     assert.ok(data.data.faceVerification.metadata.rejectionReason.includes('Liveness challenge'));
   });
 
-  test('7. Multi-Factor Risk Scoring includes Biometric & Liveness Failure signals', async () => {
+  test('7. Liveness failure is review evidence and contributes no fraud points', async () => {
     const riskRes = await fetch(`${baseUrl}/documents/${createdDocId}/risk/calculate`, {
       method: 'POST',
       headers: {
@@ -256,8 +258,8 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     const riskData = await riskRes.json();
     assert.strictEqual(riskRes.status, 200);
     assert.strictEqual(riskData.success, true);
-    assert.strictEqual(riskData.data.riskScore.score_breakdown.biometricScore, 20);
-    assert.ok(riskData.data.riskScore.explanation.includes('Active biometric liveness challenge failed'));
+    assert.strictEqual(riskData.data.riskScore.score_breakdown.biometricScore, 0);
+    assert.ok(riskData.data.riskScore.explanation.includes('Liveness challenge not completed'));
   });
 
   test('8. GET /documents/:id/face-verification - should retrieve latest verification telemetry', async () => {

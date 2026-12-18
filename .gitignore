@@ -52,6 +52,11 @@ AI/outputs/
 AI/scratch_debug/
 scratch_debug/
 **/scratch_debug/
+AI/face/models/MiniFASNetV2.onnx
+AI/tests/liveness/**/*.mp4
+AI/tests/liveness/**/*.webm
+AI/tests/liveness/**/*.mov
+AI/tests/liveness/recordings/
 backend/storage/*
 !backend/storage/.gitkeep
 uploads/

@@ -3,6 +3,23 @@ import { faceVerificationService } from '../services/faceVerification/faceVerifi
 import { faceVerificationSchema } from '../validators/faceVerification.validator.js';
 
 export class FaceVerificationController {
+  /** Issue a short-lived, single-use server-side liveness challenge. */
+  async createLivenessChallenge(req, res, next) {
+    try {
+      const challenge = await faceVerificationService.createLivenessChallenge(
+        req.params.id,
+        req.organization.id,
+        req.user.userId,
+      );
+      res.status(200).json({
+        success: true,
+        data: { livenessChallenge: challenge },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   /**
    * Run biometric face verification against document
    * POST /api/v1/documents/:id/face-verification

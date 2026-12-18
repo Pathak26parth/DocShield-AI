@@ -574,7 +574,7 @@ export interface ForensicAnalysisResponse {
   };
 }
 
-export type FaceVerificationStatus = 'MATCH' | 'NO_MATCH' | 'INCONCLUSIVE' | 'NO_FACE_DETECTED';
+export type FaceVerificationStatus = 'MATCH' | 'NO_MATCH' | 'INCONCLUSIVE' | 'NO_FACE_DETECTED' | 'LIVENESS_FAILED' | 'LIVENESS_INCONCLUSIVE';
 
 export interface FaceVerification {
   id: string;
@@ -598,9 +598,14 @@ export interface FaceVerification {
     confidence?: number;
     threshold?: number;
     liveness?: {
-      status: 'PASS' | 'FAIL';
+      status: 'PASS' | 'FAIL' | 'LIVENESS_FAILED' | 'LIVENESS_INCONCLUSIVE' | 'INCONCLUSIVE';
       confidence?: number;
       reason?: string | null;
+      reason_code?: string;
+      retake_hint?: string;
+      calibration_status?: string;
+      spoof_probability?: number;
+      spoof_cues?: Record<string, number | null>;
       stages_completed?: string[];
     };
     doc_quality?: {
@@ -646,6 +651,15 @@ export interface RiskScore {
     validationScore: number;
     biometricScore: number;
     ocrQualityScore: number;
+    calibrationStatus?: string;
+    calibrationVersion?: string;
+    scoreSemantics?: string;
+    aggregation?: string;
+    tamperingOutcome?: string;
+    modelProbability?: number | null;
+    qualityReview?: { required: boolean; reason: string | null; confidence: number | null; counted_as_fraud_risk: false };
+    evidenceBlocks?: Array<{ name: string; score: number; reason: string; outcome?: string; counted_as_fraud_risk?: boolean }>;
+    semanticOverride?: { applied: boolean; signalCodes: string[]; score: number };
   };
   explanation: string;
   created_at: string;

@@ -18,7 +18,7 @@ if str(ROOT_DIR) not in sys.path:
 from face.detector import FaceDetector, get_detector
 from face.embedding import FaceEmbedder, get_embedder
 from face.verification import FaceVerifier, get_verifier
-from face.liveness import LivenessDetector, check_liveness, get_liveness_detector
+from face.liveness import LivenessDetector, check_liveness, get_liveness_detector, verify_liveness_challenge
 
 
 class FaceBiometricsService:
@@ -71,6 +71,18 @@ class FaceBiometricsService:
             timeout_seconds=timeout_seconds,
         )
 
+    def verify_liveness_challenge(
+        self,
+        video_input: Union[str, Path],
+        challenge_actions: list[str],
+    ) -> Dict[str, Any]:
+        """Verify the ordered server-issued challenge on an uploaded frame sequence."""
+        return verify_liveness_challenge(
+            video_input,
+            challenge_actions=challenge_actions,
+            detector=self.liveness_detector,
+        )
+
 
 # Shared service instance
 _service_instance: Optional[FaceBiometricsService] = None
@@ -103,6 +115,7 @@ def main():
     liveness_parser = subparsers.add_parser("liveness", help="Run Active Liveness Challenge Verification")
     liveness_parser.add_argument("video_input", help="Path to video file or camera index (default 0)")
     liveness_parser.add_argument("--timeout", type=float, default=10.0, help="Challenge timeout in seconds (default 10.0)")
+    liveness_parser.add_argument("--actions-json", default=None, help="JSON array of server-issued liveness actions")
 
     args = parser.parse_args()
     service = get_service()
@@ -123,7 +136,10 @@ def main():
 
     elif args.command == "liveness":
         video_src = int(args.video_input) if args.video_input.isdigit() else args.video_input
-        result = service.verify_liveness(video_src, timeout_seconds=args.timeout)
+        if args.actions_json:
+            result = service.verify_liveness_challenge(video_src, json.loads(args.actions_json))
+        else:
+            result = service.verify_liveness(video_src, timeout_seconds=args.timeout)
         print("__DOCSHIELD_JSON_START__")
         print(json.dumps(result, indent=2))
         print("__DOCSHIELD_JSON_END__")

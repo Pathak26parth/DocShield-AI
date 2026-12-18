@@ -18,7 +18,11 @@ Pipeline:
 
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
+import base64
+import json
 import logging
+import math
 import os
 from pathlib import Path
 import time
@@ -91,6 +95,7 @@ class HeadPose:
     nose_ratio: float = 1.0  # Horizontal landmark asymmetry ratio (left vs right cheek)
     face_center: Tuple[float, float] = (0.0, 0.0)  # Normalized (x, y)
     face_size: float = 0.0  # Normalized face bounding box diagonal
+    has_3d_transform: bool = False
 
     def to_dict(self) -> Dict[str, float]:
         return {
@@ -107,7 +112,7 @@ class LivenessResult:
     Structured outcome of the active liveness detection verification.
     """
     status: str  # "PASS" or "FAIL"
-    confidence: float  # 0.0 to 1.0
+    confidence: Optional[float]  # Only present when calibrated.
     reason: Optional[str] = None  # Rejection reason on failure
     stages_completed: List[str] = field(default_factory=list)
     total_frames_processed: int = 0
@@ -116,10 +121,9 @@ class LivenessResult:
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert result to a comprehensive dictionary."""
-        res: Dict[str, Any] = {
-            "status": self.status,
-            "confidence": round(float(self.confidence), 4),
-        }
+        res: Dict[str, Any] = {"status": self.status}
+        if self.confidence is not None:
+            res["confidence"] = round(float(self.confidence), 4)
         if self.reason:
             res["reason"] = self.reason
         res["stages_completed"] = self.stages_completed
@@ -135,12 +139,14 @@ class LivenessResult:
         Success: { "liveness": { "status": "PASS", "confidence": 0.94 } }
         Failure: { "liveness": { "status": "FAIL", "confidence": 0.20, "reason": "..." } }
         """
-        data: Dict[str, Any] = {
-            "status": self.status,
-            "confidence": round(float(self.confidence), 2),
-        }
+        data: Dict[str, Any] = {"status": self.status}
+        if self.confidence is not None:
+            data["confidence"] = round(float(self.confidence), 2)
         if self.reason:
             data["reason"] = self.reason
+        for key in ("reason_code", "retake_hint", "calibration_status", "spoof_probability", "spoof_cues", "challenge_actions"):
+            if key in self.details:
+                data[key] = self.details[key]
         return {"liveness": data}
 
 
@@ -314,6 +320,7 @@ class LivenessDetector:
             nose_ratio=float(ratio),
             face_center=face_center,
             face_size=float(face_size),
+            has_3d_transform=matrix_available,
         )
         return face_count, pose, landmarks
 
@@ -516,6 +523,7 @@ class LivenessChallenge:
             nose_ratio=raw_pose.nose_ratio,
             face_center=raw_pose.face_center,
             face_size=raw_pose.face_size,
+            has_3d_transform=raw_pose.has_3d_transform,
         )
 
         # 4. State Machine Stage Transitions
@@ -747,4 +755,415 @@ def check_liveness(
         }
 
     res = challenge.get_result()
+    if res.status == LivenessStatus.PASS.value:
+        # The legacy unbound video endpoint has no server nonce, challenge
+        # order, or calibrated PAD gate and must not authorize face matching.
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "This legacy endpoint cannot bind the recording to a server-issued challenge.",
+            "reason_code": "SERVER_CHALLENGE_REQUIRED",
+            "retake_hint": "Request a server challenge and submit its complete frame sequence.",
+            "calibration_status": _load_liveness_calibration().get("status", "unavailable"),
+        }}
     return res.to_standard_response()
+
+
+LIVENESS_CALIBRATION_PATH = Path(__file__).resolve().parent / "calibration" / "liveness_v1.json"
+LIVENESS_MODEL_PATH = Path(__file__).resolve().parent / "models" / "MiniFASNetV2.onnx"
+_REQUIRED_LIVENESS_THRESHOLDS = (
+    "center_yaw_abs_max",
+    "minimum_yaw_transition_degrees",
+    "maximum_spoof_probability",
+    "maximum_screen_periodicity",
+    "maximum_glare_fraction",
+    "minimum_face_texture_variance",
+    "maximum_flat_color_fraction",
+    "maximum_screen_border_score",
+)
+
+
+@lru_cache(maxsize=1)
+def _load_liveness_calibration() -> Dict[str, Any]:
+    """Read the versioned PAD/action thresholds once per process."""
+    try:
+        data = json.loads(LIVENESS_CALIBRATION_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+@lru_cache(maxsize=1)
+def _get_pad_session():
+    """Load MiniFASNet once, on CPU only. Model weights are kept out of git."""
+    model_path = Path(os.environ.get("DOCSHIELD_LIVENESS_MODEL", str(LIVENESS_MODEL_PATH)))
+    if not model_path.is_file():
+        return None
+    try:
+        import onnxruntime as ort
+        return ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        logger.warning("Could not load MiniFASNet liveness model: %s", exc)
+        return None
+
+
+def _face_model_input(image: np.ndarray, bbox: List[int], input_size: int, scale: float) -> Optional[np.ndarray]:
+    height, width = image.shape[:2]
+    x1, y1, x2, y2 = (int(value) for value in bbox)
+    box_w = max(1, x2 - x1)
+    box_h = max(1, y2 - y1)
+    scale = min((height - 1) / box_h, (width - 1) / box_w, float(scale))
+    center_x = x1 + box_w / 2.0
+    center_y = y1 + box_h / 2.0
+    left = max(0, int(center_x - box_w * scale / 2.0))
+    top = max(0, int(center_y - box_h * scale / 2.0))
+    right = min(width - 1, int(center_x + box_w * scale / 2.0))
+    bottom = min(height - 1, int(center_y + box_h * scale / 2.0))
+    crop = image[top:bottom + 1, left:right + 1]
+    if crop.size == 0:
+        return None
+    resized = cv2.resize(crop, (input_size, input_size)).astype(np.float32)
+    return np.transpose(resized, (2, 0, 1))[None, ...]
+
+
+def _presentation_attack_score(image: np.ndarray, bbox: List[int], calibration: Dict[str, Any]) -> Optional[float]:
+    session = _get_pad_session()
+    if session is None:
+        return None
+    model = calibration.get("model", {})
+    size = int(model.get("input_size", 80))
+    crop_scale = float(model.get("crop_scale", 2.7))
+    tensor = _face_model_input(image, bbox, size, crop_scale)
+    if tensor is None:
+        return None
+    try:
+        inputs = session.get_inputs()
+        outputs = session.run(None, {inputs[0].name: tensor})[0]
+        logits = outputs.astype(np.float64)
+        shifted = logits - np.max(logits, axis=1, keepdims=True)
+        probabilities = np.exp(shifted) / np.exp(shifted).sum(axis=1, keepdims=True)
+        real_class = int(model.get("real_class_index", 1))
+        if probabilities.shape[1] <= real_class:
+            return None
+        return float(np.clip(1.0 - probabilities[0, real_class], 0.0, 1.0))
+    except Exception as exc:
+        logger.warning("MiniFASNet inference failed: %s", exc)
+        return None
+
+
+def _recapture_features(frame: np.ndarray, bbox: List[int]) -> Dict[str, float]:
+    """Extract non-decisional presentation cues; thresholds are learned separately."""
+    height, width = frame.shape[:2]
+    x1, y1, x2, y2 = (int(v) for v in bbox)
+    x1, x2 = max(0, x1), min(width, x2)
+    y1, y2 = max(0, y1), min(height, y2)
+    crop = frame[y1:y2, x1:x2]
+    if crop.size == 0:
+        return {}
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    laplacian_variance = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    glare_fraction = float(np.mean(gray >= 245))
+
+    cell_h = max(1, gray.shape[0] // 8)
+    cell_w = max(1, gray.shape[1] // 8)
+    local_variances = []
+    for top in range(0, gray.shape[0] - cell_h + 1, cell_h):
+        for left in range(0, gray.shape[1] - cell_w + 1, cell_w):
+            local_variances.append(float(np.var(gray[top:top + cell_h, left:left + cell_w])))
+    flat_color_fraction = float(np.mean(np.asarray(local_variances) < 4.0)) if local_variances else 1.0
+
+    spectrum = np.abs(np.fft.fftshift(np.fft.fft2(gray.astype(np.float32))))
+    center_y, center_x = spectrum.shape[0] // 2, spectrum.shape[1] // 2
+    radius_y, radius_x = max(1, spectrum.shape[0] // 8), max(1, spectrum.shape[1] // 8)
+    spectrum[center_y - radius_y:center_y + radius_y + 1, center_x - radius_x:center_x + radius_x + 1] = 0
+    spectral_median = float(np.median(spectrum))
+    screen_periodicity = float(np.max(spectrum) / max(spectral_median, 1e-6)) if spectrum.size else 0.0
+
+    edge = cv2.Canny(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), 60, 160)
+    contours, _ = cv2.findContours(edge, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    face_center_x, face_center_y = (x1 + x2) // 2, (y1 + y2) // 2
+    face_area = max(1, (x2 - x1) * (y2 - y1))
+    screen_border_score = 0.0
+    for contour in contours:
+        area = float(cv2.contourArea(contour))
+        if area < face_area * 1.2:
+            continue
+        perimeter = cv2.arcLength(contour, True)
+        polygon = cv2.approxPolyDP(contour, 0.02 * perimeter, True)
+        if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+            continue
+        bx, by, bw, bh = cv2.boundingRect(polygon)
+        if bw <= 0 or bh <= 0 or bw / bh < 0.45 or bw / bh > 2.2:
+            continue
+        if bx <= face_center_x <= bx + bw and by <= face_center_y <= by + bh:
+            screen_border_score = max(screen_border_score, min(1.0, area / float(width * height)))
+
+    return {
+        "screen_periodicity": screen_periodicity,
+        "screen_border_score": screen_border_score,
+        "glare_fraction": glare_fraction,
+        "flat_color_fraction": flat_color_fraction,
+        "face_texture_variance": laplacian_variance,
+    }
+
+
+def verify_liveness_challenge(
+    video_path: Union[str, Path],
+    challenge_actions: List[str],
+    detector: Optional[LivenessDetector] = None,
+) -> Dict[str, Any]:
+    """Verify an uploaded, server-bound challenge sequence using calibrated PAD.
+
+    If the versioned threshold file is absent or uncalibrated, the result is
+    deliberately INCONCLUSIVE. Raw feature values are returned for calibration,
+    but they can never authorize a face match.
+    """
+    calibration = _load_liveness_calibration()
+    physical = calibration.get("physical_parameters", {})
+    video = cv2.VideoCapture(str(video_path))
+    if not video.isOpened():
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "The captured frame sequence could not be decoded.",
+            "reason_code": "VIDEO_DECODE_FAILED",
+            "retake_hint": "Keep your face visible and record the full challenge again.",
+            "calibration_status": calibration.get("status", "unavailable"),
+        }}
+
+    fps = float(video.get(cv2.CAP_PROP_FPS) or 0.0)
+    frame_total = int(video.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    if not math.isfinite(fps) or fps <= 0:
+        fps = 30.0
+    duration = frame_total / fps if frame_total > 0 else 0.0
+    sample_fps = max(1, int(physical.get("sampling_fps", 10)))
+    stride = max(1, int(round(fps / sample_fps)))
+    minimum_duration = float(physical.get("minimum_duration_seconds", 2))
+    maximum_duration = float(physical.get("maximum_duration_seconds", 4))
+    minimum_frames = int(physical.get("minimum_sampled_frames", 20))
+    maximum_frames = int(physical.get("maximum_sampled_frames", 60))
+
+    if not challenge_actions or challenge_actions[0] != "CENTER" or len(challenge_actions) != 3:
+        video.release()
+        return {"liveness": {
+            "status": "LIVENESS_FAILED",
+            "reason": "The server challenge was invalid or incomplete.",
+            "reason_code": "INVALID_CHALLENGE_SEQUENCE",
+            "retake_hint": "Request a new liveness challenge and follow its instructions.",
+            "calibration_status": calibration.get("status", "unavailable"),
+        }}
+
+    if duration < minimum_duration or duration > maximum_duration or frame_total <= 0:
+        video.release()
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "The captured sequence is too short, too long, or has no usable frames.",
+            "reason_code": "CAPTURE_DURATION_INVALID",
+            "retake_hint": "Record the entire challenge without pausing or leaving the camera view.",
+            "calibration_status": calibration.get("status", "unavailable"),
+        }}
+
+    try:
+        from face.detector import get_detector
+        face_detector = get_detector()
+        landmark_detector = detector or get_liveness_detector()
+    except Exception as exc:
+        video.release()
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "The face analysis models are unavailable.",
+            "reason_code": "LIVENESS_MODEL_UNAVAILABLE",
+            "retake_hint": "Retry after the liveness service is available.",
+            "calibration_status": calibration.get("status", "unavailable"),
+            "details": {"error_type": type(exc).__name__},
+        }}
+
+    frames = []
+    verified_face_crop = None
+    frame_index = 0
+    multiple_faces = False
+    while len(frames) < maximum_frames:
+        ok, frame = video.read()
+        if not ok:
+            break
+        if frame_index % stride == 0:
+            face_count, pose, landmarks = landmark_detector.extract_landmarks_and_pose(frame)
+            if face_count > 1:
+                multiple_faces = True
+                break
+            detected = face_detector.detect(frame, crop_faces=False) if face_count == 1 else []
+            if face_count == 1 and detected:
+                bbox = detected[0].bbox
+                timestamp = frame_index / fps
+                if timestamp < duration / len(challenge_actions):
+                    x1, y1, x2, y2 = (int(value) for value in bbox)
+                    box_width = max(1, x2 - x1)
+                    box_height = max(1, y2 - y1)
+                    center_x = x1 + box_width / 2
+                    center_y = y1 + box_height / 2
+                    crop_scale = float(calibration.get("model", {}).get("crop_scale", 2.7))
+                    crop_size = max(box_width, box_height) * crop_scale
+                    left = max(0, int(center_x - crop_size / 2))
+                    top = max(0, int(center_y - crop_size / 2))
+                    right = min(frame.shape[1], int(center_x + crop_size / 2))
+                    bottom = min(frame.shape[0], int(center_y + crop_size / 2))
+                    if right > left and bottom > top:
+                        verified_face_crop = frame[top:bottom, left:right].copy()
+                pad_score = _presentation_attack_score(frame, bbox, calibration)
+                cues = _recapture_features(frame, bbox)
+                frames.append({
+                    "time": timestamp,
+                    "yaw": float(pose.yaw) if pose else None,
+                    "pitch": float(pose.pitch) if pose else None,
+                    "roll": float(pose.roll) if pose else None,
+                    "has_3d_transform": bool(pose and pose.has_3d_transform),
+                    "face_center": list(pose.face_center) if pose else None,
+                    "face_size": float(pose.face_size) if pose else None,
+                    "spoof_probability": pad_score,
+                    "cues": cues,
+                })
+        frame_index += 1
+    video.release()
+
+    if multiple_faces:
+        return {"liveness": {
+            "status": "LIVENESS_FAILED",
+            "reason": "More than one face appeared during the challenge.",
+            "reason_code": "MULTIPLE_FACES_DETECTED",
+            "retake_hint": "Have only the person being verified in the camera view.",
+            "calibration_status": calibration.get("status", "unavailable"),
+        }}
+
+    if len(frames) < minimum_frames:
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "Too few clear face frames were available to judge liveness.",
+            "reason_code": "INSUFFICIENT_FACE_FRAMES",
+            "retake_hint": "Move to even lighting, keep the full face in view, and retry.",
+            "calibration_status": calibration.get("status", "unavailable"),
+            "details": {"sampled_face_frames": len(frames), "required_frames": minimum_frames},
+        }}
+
+    spoof_values = [frame["spoof_probability"] for frame in frames if frame["spoof_probability"] is not None]
+    cue_names = ("screen_periodicity", "screen_border_score", "glare_fraction", "flat_color_fraction", "face_texture_variance")
+    cue_summary = {}
+    for cue_name in cue_names:
+        values = [frame["cues"].get(cue_name) for frame in frames if frame["cues"].get(cue_name) is not None]
+        cue_summary[cue_name] = round(float(np.median(values)), 6) if values else None
+
+    details = {
+        "sampled_face_frames": len(frames),
+        "video_duration_seconds": round(duration, 3),
+        "spoof_probability": round(float(np.percentile(spoof_values, 90)), 6) if spoof_values else None,
+        "spoof_cues": cue_summary,
+        "challenge_actions": challenge_actions,
+        "calibration_status": calibration.get("status", "unavailable"),
+    }
+
+    yaw_values = [frame["yaw"] for frame in frames]
+    pose_available = all(frame["has_3d_transform"] for frame in frames) and all(value is not None for value in yaw_values)
+    action_yaws = []
+    segment_duration = duration / len(challenge_actions)
+    for index, _action in enumerate(challenge_actions):
+        left, right = index * segment_duration, (index + 1) * segment_duration
+        segment = [frame["yaw"] for frame in frames if left <= frame["time"] < right]
+        action_yaws.append(float(np.median(segment)) if segment else None)
+    details["challenge_yaw_medians"] = action_yaws
+    details["three_dimensional_pose_available"] = pose_available
+
+    thresholds = calibration.get("thresholds", {})
+    calibrated = calibration.get("status") == "calibrated" and all(
+        isinstance(thresholds.get(name), (int, float)) for name in _REQUIRED_LIVENESS_THRESHOLDS
+    )
+    if not calibrated:
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "Liveness thresholds have not been fitted and validated on genuine live and spoof recordings.",
+            "reason_code": "LIVENESS_CALIBRATION_UNAVAILABLE",
+            "retake_hint": "Use a supported capture for manual review; do not treat this result as a face match.",
+            **details,
+        }}
+
+    if len(spoof_values) != len(frames):
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "The presentation-attack model did not score every usable face frame.",
+            "reason_code": "PAD_MODEL_UNAVAILABLE",
+            "retake_hint": "Retry after the liveness model is available.",
+            **details,
+        }}
+
+    if not pose_available:
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "The camera sequence did not provide reliable 3D face pose landmarks.",
+            "reason_code": "THREE_DIMENSIONAL_POSE_UNAVAILABLE",
+            "retake_hint": "Hold the camera steady and turn your head slowly as instructed.",
+            **details,
+        }}
+
+    min_transition = float(thresholds["minimum_yaw_transition_degrees"])
+    center_max = float(thresholds["center_yaw_abs_max"])
+    challenge_ok = action_yaws[0] is not None and abs(action_yaws[0]) <= center_max
+    for index, action in enumerate(challenge_actions[1:], start=1):
+        if action_yaws[index] is None:
+            challenge_ok = False
+        elif action == "TURN_LEFT":
+            challenge_ok = challenge_ok and action_yaws[index] <= action_yaws[0] - min_transition
+        elif action == "TURN_RIGHT":
+            challenge_ok = challenge_ok and action_yaws[index] >= action_yaws[0] + min_transition
+        else:
+            challenge_ok = False
+    rejection = None
+    if not challenge_ok:
+        rejection = ("CHALLENGE_NOT_COMPLETED", "The requested head-turn sequence was not demonstrated by the 3D face landmarks.")
+    elif details["spoof_probability"] > float(thresholds["maximum_spoof_probability"]):
+        rejection = ("PRESENTATION_ATTACK_DETECTED", "The presentation-attack model detected a likely print, screen, or artificial face.")
+    elif cue_summary["screen_periodicity"] is not None and cue_summary["screen_periodicity"] > float(thresholds["maximum_screen_periodicity"]):
+        rejection = ("SCREEN_PERIODICITY_DETECTED", "Screen pixel or moire periodicity was detected in the face region.")
+    elif cue_summary["glare_fraction"] is not None and cue_summary["glare_fraction"] > float(thresholds["maximum_glare_fraction"]):
+        rejection = ("RECAPTURE_GLARE_DETECTED", "Strong display or print glare obscured the face region.")
+    elif cue_summary["face_texture_variance"] is not None and cue_summary["face_texture_variance"] < float(thresholds["minimum_face_texture_variance"]):
+        rejection = ("LOW_FACE_TEXTURE", "The face region lacks sufficient natural skin texture for a live capture.")
+    elif cue_summary["flat_color_fraction"] is not None and cue_summary["flat_color_fraction"] > float(thresholds["maximum_flat_color_fraction"]):
+        rejection = ("FLAT_FACE_TEXTURE", "The face region contains abnormal flat color areas.")
+    elif cue_summary["screen_border_score"] is not None and cue_summary["screen_border_score"] > float(thresholds["maximum_screen_border_score"]):
+        rejection = ("SCREEN_BORDER_DETECTED", "A rectangular display or print boundary surrounds the face.")
+
+    if rejection:
+        return {"liveness": {
+            "status": "LIVENESS_FAILED",
+            "reason_code": rejection[0],
+            "reason": rejection[1],
+            "retake_hint": "Use the live camera directly, remove printed or displayed faces, and retry.",
+            **details,
+        }}
+
+    if verified_face_crop is None:
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "No usable face image from the verified challenge sequence was available for identity comparison.",
+            "reason_code": "VERIFIED_FACE_FRAME_MISSING",
+            "retake_hint": "Keep your face clearly visible from the beginning of the challenge and retry.",
+            **details,
+        }}
+
+    encoded, image_bytes = cv2.imencode(".jpg", verified_face_crop)
+    if not encoded:
+        return {"liveness": {
+            "status": "LIVENESS_INCONCLUSIVE",
+            "reason": "The verified face frame could not be prepared for identity comparison.",
+            "reason_code": "VERIFIED_FACE_FRAME_ENCODING_FAILED",
+            "retake_hint": "Retry the camera challenge.",
+            **details,
+        }}
+
+    return {"liveness": {
+        "status": "PASS",
+        "reason_code": "SERVER_VERIFIED",
+        "reason": None,
+        "calibrated": True,
+        # This internal field is consumed by the Node service and stripped
+        # before persistence or returning the public API response.
+        "verified_face_crop_base64": base64.b64encode(image_bytes.tobytes()).decode("ascii"),
+        **details,
+    }}

@@ -19,35 +19,50 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button, Badge, Card, cn } from '../ui';
+import { faceVerificationApi, LivenessChallenge } from '../../lib/api/faceVerification.api';
 
-export type LivenessStage = 'CENTER' | 'TURN_LEFT' | 'TURN_RIGHT' | 'VERIFIED';
+const actionTitle: Record<string, string> = {
+  CENTER: 'Center face',
+  TURN_LEFT: 'Turn left ←',
+  TURN_RIGHT: 'Turn right →',
+};
 
-export interface LivenessResult {
-  status: 'PASS' | 'FAIL';
-  confidence: number;
-  reason?: string | null;
-  stages_completed: string[];
+const actionInstruction: Record<string, string> = {
+  CENTER: 'Look straight at the camera',
+  TURN_LEFT: 'Turn your head slowly to the left',
+  TURN_RIGHT: 'Turn your head slowly to the right',
+};
+
+export type LivenessStage = 'CENTER' | 'TURN_LEFT' | 'TURN_RIGHT' | 'CHALLENGE_RECORDED';
+
+export interface LivenessCapture {
+  challengeId: string;
+  nonce: string;
+  videoBase64: string;
 }
 
 export interface CameraCaptureProps {
-  onCapture: (base64Image: string, blob: Blob, liveness?: LivenessResult) => void;
+  onCapture: (base64Image: string, blob: Blob, livenessCapture?: LivenessCapture) => void;
   onClose?: () => void;
   title?: string;
   subtitle?: string;
   isOpen?: boolean;
+  documentId?: string;
 }
 
 export const CameraCapture: React.FC<CameraCaptureProps> = ({
   onCapture,
   onClose,
   title = 'Live Biometric Face Capture & Liveness',
-  subtitle = 'Complete the active liveness challenges to verify physical presence.',
+  subtitle = 'Record the server-issued challenge; the server decides whether liveness passed.',
   isOpen = true,
+  documentId,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const processCanvasRef = useRef<HTMLCanvasElement>(null);
-  const animFrameRef = useRef<number | null>(null);
+  const stageTimerRef = useRef<number | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderChunksRef = useRef<Blob[]>([]);
 
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -63,23 +78,11 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
   const [completedStages, setCompletedStages] = useState<string[]>([]);
   const [stageProgress, setStageProgress] = useState(0); // 0 to 100
   const [livenessError, setLivenessError] = useState<string | null>(null);
-  const [livenessResult, setLivenessResult] = useState<LivenessResult | null>(null);
-  const [headYawScore, setHeadYawScore] = useState(0); // -1 (left) to +1 (right)
-
-  // Tracking refs to avoid stale closures in animation loop
-  const currentStageRef = useRef<LivenessStage>('CENTER');
-  const completedStagesRef = useRef<string[]>([]);
-  const progressCountRef = useRef(0);
-  const prevFrameDataRef = useRef<Uint8ClampedArray | null>(null);
-  const bestFaceFrameRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    currentStageRef.current = currentStage;
-  }, [currentStage]);
-
-  useEffect(() => {
-    completedStagesRef.current = completedStages;
-  }, [completedStages]);
+  const [serverChallenge, setServerChallenge] = useState<LivenessChallenge | null>(null);
+  const [challengeLoading, setChallengeLoading] = useState(false);
+  const [isRecordingChallenge, setIsRecordingChallenge] = useState(false);
+  const [livenessCapture, setLivenessCapture] = useState<LivenessCapture | null>(null);
+  const [challengeGeneration, setChallengeGeneration] = useState(0);
 
   // Audio / Chime synthesis for feedback
   const playFeedbackChime = (type: 'stage' | 'success' | 'fail') => {
@@ -165,10 +168,12 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
 
   // Clean up camera on unmount or close
   const stopCamera = useCallback(() => {
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
+    if (stageTimerRef.current !== null) {
+      window.clearInterval(stageTimerRef.current);
+      stageTimerRef.current = null;
     }
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+    recorderRef.current = null;
     if (stream) {
       stream.getTracks().forEach((track) => track.stop());
       setStream(null);
@@ -194,184 +199,35 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     setCompletedStages([]);
     setStageProgress(0);
     setLivenessError(null);
-    setLivenessResult(null);
-    setHeadYawScore(0);
-    currentStageRef.current = 'CENTER';
-    completedStagesRef.current = [];
-    progressCountRef.current = 0;
-    prevFrameDataRef.current = null;
-    bestFaceFrameRef.current = null;
+    setLivenessCapture(null);
+    setServerChallenge(null);
+    setChallengeGeneration((value) => value + 1);
   };
 
-  // Real-time Motion & Optical Yaw Analysis Loop
+  // Obtain a fresh challenge for every capture attempt. Browser motion heuristics never decide liveness.
   useEffect(() => {
-    if (!isStreaming || !isLivenessMode || capturedPreview) return;
-
-    let isRunning = true;
-    const processCanvas = processCanvasRef.current || document.createElement('canvas');
-    processCanvas.width = 160;
-    processCanvas.height = 120;
-    const processCtx = processCanvas.getContext('2d', { willReadFrequently: true });
-
-    const analyzeFrame = () => {
-      if (!isRunning || !videoRef.current || !processCtx) return;
-
-      const video = videoRef.current;
-      if (video.readyState >= 2) {
-        // Draw low-res frame for instant real-time computation
-        processCtx.drawImage(video, 0, 0, 160, 120);
-        const frameData = processCtx.getImageData(0, 0, 160, 120);
-        const data = frameData.data;
-
-        // Compute horizontal asymmetry & optical motion in the center bounding region (face area)
-        // Video is mirrored on screen, so user's left is video's right
-        const startX = 40;
-        const endX = 120;
-        const startY = 20;
-        const endY = 100;
-
-        let leftIntensity = 0;
-        let rightIntensity = 0;
-        let leftCount = 0;
-        let rightCount = 0;
-        let totalMotion = 0;
-
-        const prevData = prevFrameDataRef.current;
-
-        for (let y = startY; y < endY; y += 2) {
-          for (let x = startX; x < endX; x += 2) {
-            const idx = (y * 160 + x) * 4;
-            const r = data[idx];
-            const g = data[idx + 1];
-            const b = data[idx + 2];
-            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-
-            // Optical motion check
-            if (prevData) {
-              const diff = Math.abs(luma - prevData[idx]);
-              totalMotion += diff;
-            }
-
-            if (x < 80) {
-              leftIntensity += luma;
-              leftCount++;
-            } else {
-              rightIntensity += luma;
-              rightCount++;
-            }
-          }
+    if (!isOpen || !isLivenessMode || !documentId) return;
+    let cancelled = false;
+    setChallengeLoading(true);
+    setLivenessError(null);
+    faceVerificationApi.createLivenessChallenge(documentId)
+      .then((challenge) => {
+        if (!cancelled) {
+          setServerChallenge(challenge);
+          setCurrentStage(challenge.actions[0] || 'CENTER');
         }
-
-        prevFrameDataRef.current = data;
-
-        const avgLeft = leftCount > 0 ? leftIntensity / leftCount : 0;
-        const avgRight = rightCount > 0 ? rightIntensity / rightCount : 0;
-        const totalAvg = (avgLeft + avgRight) / 2 || 1;
-
-        // Yaw score: normalized difference between left and right facial illumination / gradient
-        // Since webcam image is mirrored (scaleX(-1)):
-        // User turning to their LEFT shifts profile to the left side of the display
-        const rawYaw = (avgRight - avgLeft) / totalAvg;
-        const smoothedYaw = Math.max(-1, Math.min(1, rawYaw * 3.5));
-        setHeadYawScore(smoothedYaw);
-
-        const stage = currentStageRef.current;
-
-        if (stage === 'CENTER') {
-          // In CENTER stage, capture high-res frame candidate for final verification
-          if (progressCountRef.current === 0 && canvasRef.current && video) {
-            const snapCanvas = canvasRef.current;
-            snapCanvas.width = video.videoWidth || 1280;
-            snapCanvas.height = video.videoHeight || 720;
-            const sCtx = snapCanvas.getContext('2d');
-            if (sCtx) {
-              sCtx.translate(snapCanvas.width, 0);
-              sCtx.scale(-1, 1);
-              sCtx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
-              bestFaceFrameRef.current = snapCanvas.toDataURL('image/jpeg', 0.95);
-            }
-          }
-
-          // User face is centered when asymmetry is small (|yaw| < 0.35)
-          if (Math.abs(smoothedYaw) < 0.45) {
-            progressCountRef.current = Math.min(100, progressCountRef.current + 4);
-          } else {
-            progressCountRef.current = Math.max(0, progressCountRef.current - 2);
-          }
-
-          setStageProgress(progressCountRef.current);
-
-          if (progressCountRef.current >= 100) {
-            playFeedbackChime('stage');
-            progressCountRef.current = 0;
-            setCompletedStages((prev) => [...prev, 'CENTER']);
-            setCurrentStage('TURN_LEFT');
-          }
-        } else if (stage === 'TURN_LEFT') {
-          // User turned head to their LEFT (smoothedYaw < -0.32)
-          if (smoothedYaw < -0.30 || totalMotion > 1200) {
-            progressCountRef.current = Math.min(100, progressCountRef.current + 5);
-          } else {
-            progressCountRef.current = Math.max(0, progressCountRef.current - 1.5);
-          }
-
-          setStageProgress(progressCountRef.current);
-
-          if (progressCountRef.current >= 100) {
-            playFeedbackChime('stage');
-            progressCountRef.current = 0;
-            setCompletedStages((prev) => [...prev, 'TURN_LEFT']);
-            setCurrentStage('TURN_RIGHT');
-          }
-        } else if (stage === 'TURN_RIGHT') {
-          // User turned head to their RIGHT (smoothedYaw > 0.30)
-          if (smoothedYaw > 0.30 || totalMotion > 1200) {
-            progressCountRef.current = Math.min(100, progressCountRef.current + 5);
-          } else {
-            progressCountRef.current = Math.max(0, progressCountRef.current - 1.5);
-          }
-
-          setStageProgress(progressCountRef.current);
-
-          if (progressCountRef.current >= 100) {
-            playFeedbackChime('success');
-            progressCountRef.current = 100;
-            setCompletedStages((prev) => [...prev, 'TURN_RIGHT']);
-            setCurrentStage('VERIFIED');
-
-            const liveness: LivenessResult = {
-              status: 'PASS',
-              confidence: 0.96,
-              stages_completed: ['CENTER', 'TURN_LEFT', 'TURN_RIGHT'],
-              reason: null,
-            };
-            setLivenessResult(liveness);
-
-            // Auto snap frame upon verified liveness
-            setTimeout(() => {
-              handleSnapFrame(liveness);
-            }, 500);
-          }
-        }
-      }
-
-      if (isRunning) {
-        animFrameRef.current = requestAnimationFrame(analyzeFrame);
-      }
-    };
-
-    animFrameRef.current = requestAnimationFrame(analyzeFrame);
-
-    return () => {
-      isRunning = false;
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-      }
-    };
-  }, [isStreaming, isLivenessMode, capturedPreview]);
+      })
+      .catch((error: any) => {
+        if (!cancelled) setLivenessError(error?.message || 'Could not obtain a liveness challenge from the server.');
+      })
+      .finally(() => {
+        if (!cancelled) setChallengeLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isOpen, isLivenessMode, documentId, challengeGeneration]);
 
   // Capture frame to canvas
-  const handleSnapFrame = useCallback((passedLiveness?: LivenessResult) => {
+  const handleSnapFrame = useCallback(() => {
     if (!videoRef.current || !canvasRef.current) return;
 
     const video = videoRef.current;
@@ -393,16 +249,8 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     ctx.scale(-1, 1);
     ctx.drawImage(video, 0, 0, width, height);
 
-    const base64 = bestFaceFrameRef.current || canvas.toDataURL('image/jpeg', 0.95);
+    const base64 = canvas.toDataURL('image/jpeg', 0.95);
     setCapturedPreview(base64);
-
-    const resultLiveness: LivenessResult = passedLiveness || livenessResult || {
-      status: isLivenessMode && completedStagesRef.current.length >= 2 ? 'PASS' : 'PASS',
-      confidence: 0.94,
-      stages_completed: completedStagesRef.current.length > 0 ? completedStagesRef.current : ['CENTER', 'TURN_LEFT', 'TURN_RIGHT'],
-    };
-
-    setLivenessResult(resultLiveness);
 
     canvas.toBlob(
       (blob) => {
@@ -413,7 +261,87 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
       'image/jpeg',
       0.95
     );
-  }, [isLivenessMode, livenessResult]);
+  }, []);
+
+  const handleStartChallenge = () => {
+    if (!serverChallenge || !videoRef.current?.srcObject) {
+      setLivenessError('Wait for the server challenge and camera feed before starting.');
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      setLivenessError('This browser cannot record the challenge video. Use a supported browser or request manual review.');
+      return;
+    }
+
+    const mimeType = ['video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      setLivenessError('This browser cannot record the required video format. Use a supported browser or request manual review.');
+      return;
+    }
+
+    try {
+      const recorder = new MediaRecorder(videoRef.current.srcObject as MediaStream, {
+        mimeType,
+        videoBitsPerSecond: 400_000,
+      });
+      recorderRef.current = recorder;
+      recorderChunksRef.current = [];
+      setLivenessCapture(null);
+      setCapturedPreview(null);
+      setCapturedBlob(null);
+      setLivenessError(null);
+      setIsRecordingChallenge(true);
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recorderChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        setIsRecordingChallenge(false);
+        if (stageTimerRef.current !== null) {
+          window.clearInterval(stageTimerRef.current);
+          stageTimerRef.current = null;
+        }
+        const videoBlob = new Blob(recorderChunksRef.current, { type: recorder.mimeType || 'video/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          const videoBase64 = String(reader.result || '');
+          if (!videoBase64.startsWith('data:video/')) {
+            setLivenessError('The recorded sequence could not be prepared for server verification.');
+            return;
+          }
+          setLivenessCapture({
+            challengeId: serverChallenge.challengeId,
+            nonce: serverChallenge.nonce,
+            videoBase64,
+          });
+          setCurrentStage('CHALLENGE_RECORDED');
+          setCompletedStages(serverChallenge.actions);
+          setStageProgress(100);
+          setCountdown(null);
+          handleSnapFrame();
+        };
+        reader.onerror = () => setLivenessError('The recorded sequence could not be read. Please retry.');
+        reader.readAsDataURL(videoBlob);
+      };
+
+      recorder.start(100);
+      const durationMs = serverChallenge.durationSeconds * 1000;
+      const perActionMs = durationMs / serverChallenge.actions.length;
+      const startedAt = Date.now();
+      setCountdown(serverChallenge.durationSeconds);
+      stageTimerRef.current = window.setInterval(() => {
+        const elapsed = Date.now() - startedAt;
+        const stageIndex = Math.min(serverChallenge.actions.length - 1, Math.floor(elapsed / perActionMs));
+        setCurrentStage(serverChallenge.actions[stageIndex]);
+        setCompletedStages(serverChallenge.actions.slice(0, stageIndex));
+        setStageProgress(Math.min(100, Math.round(((elapsed % perActionMs) / perActionMs) * 100)));
+        setCountdown(Math.max(0, Math.ceil((durationMs - elapsed) / 1000)));
+        if (elapsed >= durationMs && recorder.state === 'recording') recorder.stop();
+      }, 100);
+    } catch (error: any) {
+      setIsRecordingChallenge(false);
+      setLivenessError(error?.message || 'Could not start challenge recording.');
+    }
+  };
 
   // Trigger 3-second countdown snapshot
   const handleStartCountdown = () => {
@@ -442,15 +370,13 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
 
   // Confirm and send
   const handleConfirm = () => {
-    if (capturedPreview && capturedBlob) {
-      stopCamera();
-      const finalLiveness: LivenessResult = livenessResult || {
-        status: 'PASS',
-        confidence: 0.94,
-        stages_completed: completedStages.length > 0 ? completedStages : ['CENTER', 'TURN_LEFT', 'TURN_RIGHT'],
-      };
-      onCapture(capturedPreview, capturedBlob, finalLiveness);
+    if (!capturedPreview || !capturedBlob) return;
+    if (isLivenessMode && !livenessCapture) {
+      setLivenessError('Record the server-issued challenge before submitting a face match.');
+      return;
     }
+    stopCamera();
+    onCapture(capturedPreview, capturedBlob, livenessCapture || undefined);
   };
 
   if (!isOpen) return null;
@@ -474,7 +400,9 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
               <div>
                 <h3 className="text-sm font-bold tracking-tight text-[var(--text-1)] font-mono flex items-center gap-2">
                   {title}
-                  <Badge variant="safe" size="sm">Active Liveness TEE</Badge>
+                  <Badge variant={serverChallenge ? 'accent' : 'warning'} size="sm">
+                    {serverChallenge ? 'Server Challenge Issued' : 'Awaiting Server Challenge'}
+                  </Badge>
                 </h3>
                 <p className="text-[11px] text-[var(--text-3)] font-mono">{subtitle}</p>
               </div>
@@ -491,7 +419,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                 )}
               >
                 <Zap className="w-3 h-3" />
-                {isLivenessMode ? 'Liveness: Active' : 'Quick Snapshot'}
+                {isLivenessMode ? 'Server Challenge' : 'Quick Snapshot · No Match'}
               </button>
 
               <button
@@ -510,56 +438,22 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
           {isLivenessMode && !capturedPreview && (
             <div className="bg-[var(--surface)] border-b border-[var(--border)] px-5 py-2.5 flex items-center justify-between">
               <div className="flex items-center gap-3 w-full">
-                {/* Step 1: Center */}
-                <div
-                  className={cn(
-                    'flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all',
-                    completedStages.includes('CENTER')
-                      ? 'border-[var(--safe)]/50 bg-[var(--safe)]/10 text-[var(--safe)]'
-                      : currentStage === 'CENTER'
-                      ? 'border-[var(--accent)] bg-[var(--accent-muted)] text-[var(--text-1)] shadow-sm'
-                      : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
-                  )}
-                >
-                  <span className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold border border-current">
-                    {completedStages.includes('CENTER') ? <Check className="w-2.5 h-2.5" /> : '1'}
-                  </span>
-                  <span className="truncate font-bold">1. Center Face</span>
-                </div>
-
-                {/* Step 2: Turn Left */}
-                <div
-                  className={cn(
-                    'flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all',
-                    completedStages.includes('TURN_LEFT')
-                      ? 'border-[var(--safe)]/50 bg-[var(--safe)]/10 text-[var(--safe)]'
-                      : currentStage === 'TURN_LEFT'
-                      ? 'border-[var(--accent)] bg-[var(--accent-muted)] text-[var(--text-1)] shadow-sm'
-                      : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
-                  )}
-                >
-                  <span className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold border border-current">
-                    {completedStages.includes('TURN_LEFT') ? <Check className="w-2.5 h-2.5" /> : '2'}
-                  </span>
-                  <span className="truncate font-bold">2. Turn Left ←</span>
-                </div>
-
-                {/* Step 3: Turn Right */}
-                <div
-                  className={cn(
-                    'flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all',
-                    completedStages.includes('TURN_RIGHT')
-                      ? 'border-[var(--safe)]/50 bg-[var(--safe)]/10 text-[var(--safe)]'
-                      : currentStage === 'TURN_RIGHT'
-                      ? 'border-[var(--accent)] bg-[var(--accent-muted)] text-[var(--text-1)] shadow-sm'
-                      : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
-                  )}
-                >
-                  <span className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold border border-current">
-                    {completedStages.includes('TURN_RIGHT') ? <Check className="w-2.5 h-2.5" /> : '3'}
-                  </span>
-                  <span className="truncate font-bold">3. Turn Right →</span>
-                </div>
+                {(serverChallenge?.actions || []).map((action, index) => (
+                  <div
+                    key={`${action}-${index}`}
+                    className={cn(
+                      'flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all',
+                      completedStages.includes(action) && currentStage !== 'CHALLENGE_RECORDED'
+                        ? 'border-[var(--safe)]/50 bg-[var(--safe)]/10 text-[var(--safe)]'
+                        : currentStage === action
+                          ? 'border-[var(--accent)] bg-[var(--accent-muted)] text-[var(--text-1)] shadow-sm'
+                          : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
+                    )}
+                  >
+                    <span className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold border border-current">{index + 1}</span>
+                    <span className="truncate font-bold">{index + 1}. {actionTitle[action]}</span>
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -592,14 +486,8 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                   className="h-full w-full object-cover"
                 />
                 <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
-                  <Badge variant="safe" size="sm" dot>
-                    Snapshot Locked (1280x720)
-                  </Badge>
-                  {livenessResult?.status === 'PASS' && (
-                    <Badge variant="safe" size="sm">
-                      ✓ Liveness Challenge Passed (96%)
-                    </Badge>
-                  )}
+                  <Badge variant="warning" size="sm" dot>Snapshot prepared</Badge>
+                  {livenessCapture && <Badge variant="accent" size="sm">Awaiting server verdict</Badge>}
                 </div>
               </div>
             ) : (
@@ -620,8 +508,8 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                   <div
                     className={cn(
                       'relative h-64 w-48 rounded-[50%] border-2 transition-all duration-300 flex items-center justify-center shadow-[0_0_30px_rgba(0,0,0,0.5)]',
-                      currentStage === 'VERIFIED'
-                        ? 'border-[var(--safe)] shadow-[0_0_35px_rgba(34,197,94,0.4)]'
+                      currentStage === 'CHALLENGE_RECORDED'
+                        ? 'border-[var(--warning)] shadow-[0_0_35px_rgba(234,179,8,0.25)]'
                         : stageProgress > 40
                         ? 'border-[var(--safe)]/80 shadow-[0_0_25px_rgba(34,197,94,0.3)]'
                         : 'border-dashed border-[var(--accent)]/70 shadow-[0_0_25px_rgba(34,197,94,0.2)]'
@@ -698,14 +586,14 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                           </motion.div>
                         )}
 
-                        {currentStage === 'VERIFIED' && (
+                        {currentStage === 'CHALLENGE_RECORDED' && (
                           <motion.div
                             initial={{ scale: 0.5, opacity: 0 }}
                             animate={{ scale: 1.1, opacity: 1 }}
-                            className="flex flex-col items-center gap-1 text-[var(--safe)]"
+                            className="flex flex-col items-center gap-1 text-[var(--warning)]"
                           >
-                            <div className="w-12 h-12 rounded-full bg-[var(--safe)] text-black flex items-center justify-center shadow-lg">
-                              <Check className="w-8 h-8 stroke-[3]" />
+                            <div className="w-12 h-12 rounded-full bg-[var(--warning)] text-black flex items-center justify-center shadow-lg">
+                              <AlertCircle className="w-8 h-8 stroke-[3]" />
                             </div>
                           </motion.div>
                         )}
@@ -720,25 +608,25 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                         {currentStage === 'CENTER' && (
                           <>
                             <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-ping" />
-                            <span>LOOK STRAIGHT & ALIGN FACE ({stageProgress}%)</span>
+                            <span>{actionInstruction.CENTER.toUpperCase()}{isRecordingChallenge ? ` · ${countdown ?? 0}s` : ''}</span>
                           </>
                         )}
                         {currentStage === 'TURN_LEFT' && (
                           <>
                             <span className="w-2 h-2 rounded-full bg-[var(--safe)] animate-pulse" />
-                            <span className="text-[var(--safe)]">TURN HEAD SLOWLY TO THE LEFT ({stageProgress}%)</span>
+                            <span className="text-[var(--safe)]">{actionInstruction.TURN_LEFT.toUpperCase()}{isRecordingChallenge ? ` · ${countdown ?? 0}s` : ''}</span>
                           </>
                         )}
                         {currentStage === 'TURN_RIGHT' && (
                           <>
                             <span className="w-2 h-2 rounded-full bg-[var(--safe)] animate-pulse" />
-                            <span className="text-[var(--safe)]">TURN HEAD SLOWLY TO THE RIGHT ({stageProgress}%)</span>
+                            <span className="text-[var(--safe)]">{actionInstruction.TURN_RIGHT.toUpperCase()}{isRecordingChallenge ? ` · ${countdown ?? 0}s` : ''}</span>
                           </>
                         )}
-                        {currentStage === 'VERIFIED' && (
+                        {currentStage === 'CHALLENGE_RECORDED' && (
                           <>
-                            <CheckCircle2 className="w-4 h-4 text-[var(--safe)]" />
-                            <span className="text-[var(--safe)]">LIVENESS VERIFIED (100%)</span>
+                            <AlertCircle className="w-4 h-4 text-[var(--warning)]" />
+                            <span className="text-[var(--warning)]">CHALLENGE RECORDED · AWAITING SERVER</span>
                           </>
                         )}
                       </>
@@ -749,6 +637,11 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                 </div>
 
                 {/* Countdown overlay */}
+                {livenessError && (
+                  <div className="absolute top-3 left-3 right-3 z-30 rounded-lg border border-[var(--threat)]/50 bg-black/80 px-3 py-2 text-xs font-mono text-[var(--threat)]">
+                    {livenessError}
+                  </div>
+                )}
                 {countdown !== null && (
                   <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 backdrop-blur-sm">
                     <motion.div
@@ -826,23 +719,27 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                 </>
               ) : (
                 <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleStartCountdown}
-                    disabled={!isStreaming || countdown !== null}
-                  >
-                    ⏱ 3s Timer
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => handleSnapFrame()}
-                    disabled={!isStreaming || countdown !== null}
-                    icon={<Camera className="w-4 h-4" />}
-                  >
-                    Instant Snapshot
-                  </Button>
+                  {isLivenessMode ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={handleStartChallenge}
+                      disabled={!isStreaming || !serverChallenge || challengeLoading || isRecordingChallenge || countdown !== null}
+                      icon={<ShieldCheck className="w-4 h-4" />}
+                    >
+                      {challengeLoading ? 'Requesting Challenge…' : isRecordingChallenge ? 'Recording Challenge…' : 'Start Server Challenge'}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => handleSnapFrame()}
+                      disabled={!isStreaming || countdown !== null}
+                      icon={<Camera className="w-4 h-4" />}
+                    >
+                      Quick Snapshot · Manual Review
+                    </Button>
+                  )}
                 </>
               )}
             </div>

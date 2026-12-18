@@ -192,6 +192,13 @@ router.get(
 
 // Phase 7: Run Face Verification
 router.post(
+  '/:id/face-verification/liveness-challenge',
+  requireAuth,
+  resolveOrganization,
+  faceVerificationController.createLivenessChallenge,
+);
+
+router.post(
   '/:id/face-verification',
   requireAuth,
   resolveOrganization,

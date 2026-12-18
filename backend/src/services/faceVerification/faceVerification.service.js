@@ -8,6 +8,7 @@ import { AUDIT_ACTIONS, FACE_VERIFICATION_STATUSES } from '../../config/constant
 import { AppError } from '../../errors/AppError.js';
 import logger from '../../utils/logger.js';
 import { aiClient } from '../ai/aiClient.js';
+import { livenessChallengeService } from './livenessChallenge.service.js';
 import { env } from '../../config/env.js';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -17,6 +18,8 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
+// The request is JSON base64 (≈4/3 the video size) under Express's 10 MiB limit.
+const MAX_LIVENESS_VIDEO_BYTES = 6 * 1024 * 1024;
 
 export class FaceVerificationService {
   /**
@@ -149,19 +152,27 @@ export class FaceVerificationService {
   /**
    * Helper to execute the Python MediaPipe active liveness challenge CLI
    */
-  async _runPythonLiveness(videoBuffer, timeout = 10.0) {
+  async _runPythonLiveness(videoBuffer, challengeActions, timeout = 10.0) {
     const scriptPath = await this._findPythonScript();
     if (!scriptPath) {
       return null;
     }
 
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'docshield-liveness-'));
-    const videoPath = path.join(tempDir, 'liveness.mp4');
+    const videoPath = path.join(tempDir, 'liveness.webm');
 
     try {
       await fs.writeFile(videoPath, videoBuffer);
       const pythonPath = process.env.PYTHON_PATH || 'python';
-      const args = [scriptPath, 'liveness', videoPath, '--timeout', String(timeout)];
+      const args = [
+        scriptPath,
+        'liveness',
+        videoPath,
+        '--timeout',
+        String(timeout),
+        '--actions-json',
+        JSON.stringify(challengeActions),
+      ];
 
       const { stdout, stderr } = await execFileAsync(pythonPath, args, {
         timeout: 20000,
@@ -185,6 +196,14 @@ export class FaceVerificationService {
         await fs.rm(tempDir, { recursive: true, force: true });
       } catch (e) {}
     }
+  }
+
+  async createLivenessChallenge(documentId, organizationId, userId) {
+    const doc = await documentRepository.findById(documentId, organizationId);
+    if (!doc) {
+      throw AppError.notFound('Document not found in organization', 'DOCUMENT_NOT_FOUND');
+    }
+    return livenessChallengeService.issue({ documentId: doc.id, organizationId, userId });
   }
 
   /**
@@ -218,50 +237,114 @@ export class FaceVerificationService {
       logger.warn(`Could not retrieve document buffer for face verification: ${err.message}`);
     }
 
-    // 2. Decode reference live face if provided
+    // A client-supplied still is never used for identity matching. The match
+    // image must come from the same sequence that the server verified.
     let referenceBuffer = null;
-    if (options.referenceFaceBuffer) {
-      referenceBuffer = options.referenceFaceBuffer;
-    } else if (options.referenceFaceBase64) {
-      const base64Data = options.referenceFaceBase64.replace(/^data:image\/\w+;base64,/, '');
-      referenceBuffer = Buffer.from(base64Data, 'base64');
-    }
-
-    const referenceFaceProvided = Boolean(referenceBuffer || options.referenceImageId);
+    let clientReferenceIgnored = Boolean(options.referenceFaceBuffer || options.referenceFaceBase64 || options.referenceImageId);
+    let referenceFaceProvided = false;
     const isIdentityDocument = ['PASSPORT', 'VISA', 'NATIONAL_ID', 'DRIVING_LICENSE'].includes(doc.document_type);
 
-    // 3. Process Liveness Challenge Assessment
+    // 3. Only a current server-issued challenge and a frame sequence can authorize liveness.
     let liveness = {
-      status: 'PASS',
-      confidence: 0.94,
-      reason: null,
-      stages_completed: ['CENTER', 'TURN_LEFT', 'TURN_RIGHT'],
+      status: 'LIVENESS_INCONCLUSIVE',
+      reason: 'A server-verified liveness challenge was not performed.',
+      reason_code: options.livenessResult ? 'CLIENT_ASSERTION_IGNORED' : 'CHALLENGE_NOT_PERFORMED',
+      retake_hint: 'Complete the live camera challenge before face matching.',
+      calibration_status: 'unavailable',
     };
 
     if (options.simulateLivenessFail) {
       liveness = {
-        status: 'FAIL',
-        confidence: 0.20,
+        status: 'LIVENESS_FAILED',
         reason: 'Liveness challenge not completed within timeout.',
-        stages_completed: ['CENTER'],
+        reason_code: 'CHALLENGE_NOT_COMPLETED',
+        retake_hint: 'Request a new challenge and follow the instructions.',
       };
-    } else if (options.livenessResult) {
-      liveness = {
-        status: options.livenessResult.status || 'PASS',
-        confidence: options.livenessResult.confidence ?? 0.92,
-        reason: options.livenessResult.reason || null,
-        stages_completed: options.livenessResult.stages_completed || [],
-      };
-    } else if (options.livenessVideoBase64) {
-      const base64Video = options.livenessVideoBase64.replace(/^data:video\/\w+;base64,/, '');
+    } else if (options.livenessChallengeId && options.livenessNonce && options.livenessVideoBase64) {
+      const base64Video = options.livenessVideoBase64.replace(/^data:video\/[^;]+;base64,/, '');
       const videoBuffer = Buffer.from(base64Video, 'base64');
-      const pyLiveness = await this._runPythonLiveness(videoBuffer, 10.0);
-      if (pyLiveness && pyLiveness.liveness) {
-        liveness = pyLiveness.liveness;
+
+      const challenge = livenessChallengeService.consume({
+        challengeId: options.livenessChallengeId,
+        nonce: options.livenessNonce,
+        documentId: doc.id,
+        organizationId,
+        userId: reqMeta.userId,
+      });
+
+      if (!challenge.ok) {
+        liveness = {
+          status: 'LIVENESS_FAILED',
+          reason: 'The liveness challenge is expired, already used, or does not match this document session.',
+          reason_code: challenge.reasonCode,
+          retake_hint: 'Request a new server challenge and record a fresh sequence.',
+        };
+      } else if (videoBuffer.length === 0 || videoBuffer.length > MAX_LIVENESS_VIDEO_BYTES) {
+        liveness = {
+          status: 'LIVENESS_INCONCLUSIVE',
+          reason: 'The uploaded liveness sequence is empty or exceeds the allowed size.',
+          reason_code: 'VIDEO_SIZE_INVALID',
+          retake_hint: 'Record the short challenge again with the camera feed active.',
+        };
+      } else if (!livenessChallengeService.claimVideoSequence(videoBuffer)) {
+        liveness = {
+          status: 'LIVENESS_FAILED',
+          reason: 'This exact frame sequence has already been submitted.',
+          reason_code: 'VIDEO_REPLAY_DETECTED',
+          retake_hint: 'Request a new challenge and record a fresh sequence.',
+        };
+      } else {
+        try {
+          let livenessResponse;
+          try {
+            livenessResponse = await aiClient.verifyLiveness(videoBuffer, 'liveness.webm', challenge.actions);
+          } catch (apiError) {
+            if (!env.AI_SERVICE_SUBPROCESS_FALLBACK) throw apiError;
+            logger.warn(`[FaceVerification] FastAPI liveness unavailable; using configured subprocess fallback: ${apiError.message}`);
+            livenessResponse = await this._runPythonLiveness(videoBuffer, challenge.actions, 10.0);
+          }
+          const livenessResult = livenessResponse?.liveness;
+          if (livenessResult?.status === 'PASS' && livenessResult.calibrated === true
+            && typeof livenessResult.verified_face_crop_base64 === 'string') {
+            try {
+              referenceBuffer = Buffer.from(livenessResult.verified_face_crop_base64, 'base64');
+              if (referenceBuffer.length > 0) referenceFaceProvided = true;
+            } catch {
+              referenceBuffer = null;
+            }
+          }
+          if (livenessResult?.status === 'PASS' && (!livenessResult.calibrated || !referenceFaceProvided)) {
+            liveness = {
+              ...livenessResult,
+              status: 'LIVENESS_INCONCLUSIVE',
+              reason: 'The liveness result was not calibrated or did not include a server-verified face frame.',
+              reason_code: 'VERIFIED_FACE_FRAME_REQUIRED',
+              retake_hint: 'Retry using the supported server challenge capture.',
+            };
+          } else if (livenessResult) {
+            const { verified_face_crop_base64: _verifiedFaceCrop, ...publicLiveness } = livenessResult;
+            liveness = publicLiveness;
+          } else {
+            liveness = {
+              status: 'LIVENESS_INCONCLUSIVE',
+              reason: 'The liveness service returned no verification result.',
+              reason_code: 'LIVENESS_RESULT_MISSING',
+              retake_hint: 'Retry the challenge; manual review is required until a server result is available.',
+            };
+          }
+        } catch (livenessError) {
+          logger.warn(`[FaceVerification] Server liveness verification unavailable: ${livenessError.message}`);
+          liveness = {
+            status: 'LIVENESS_INCONCLUSIVE',
+            reason: 'The server could not verify the liveness sequence.',
+            reason_code: 'LIVENESS_SERVICE_UNAVAILABLE',
+            retake_hint: 'Retry later or send the capture for manual review.',
+          };
+        }
       }
     }
 
-    const isLivenessFailed = liveness.status === 'FAIL';
+    const isLivenessPassed = liveness.status === 'PASS' && liveness.calibrated === true && referenceFaceProvided;
 
     let similarityScore = 0.0;
     let confidence = 0.50;
@@ -276,21 +359,24 @@ export class FaceVerificationService {
       docType: doc.document_type,
       liveness,
       face_count: { doc: 0, live: referenceFaceProvided ? 1 : 0 },
+      client_reference_ignored: clientReferenceIgnored,
       doc_quality: null,
       live_quality: null,
     };
 
-    // 4. If Liveness check failed, immediately reject face verification
-    if (isLivenessFailed) {
-      status = FACE_VERIFICATION_STATUSES.NO_MATCH;
+    // 4. ArcFace must not run when liveness failed or was not performed.
+    if (!isLivenessPassed) {
+      status = liveness.status === 'LIVENESS_FAILED' || liveness.status === 'FAIL'
+        ? FACE_VERIFICATION_STATUSES.LIVENESS_FAILED
+        : FACE_VERIFICATION_STATUSES.LIVENESS_INCONCLUSIVE;
       similarityScore = 0.0;
-      confidence = 0.20;
+      confidence = 0.0;
       metadata = {
         ...metadata,
         similarity: 0.0,
         match: false,
-        confidence: 0.20,
-        rejectionReason: liveness.reason || 'Liveness challenge not completed or spoof detected',
+        confidence: 0.0,
+        rejectionReason: liveness.reason || 'Server-side liveness verification was not completed.',
         liveness,
       };
     } else {
@@ -473,19 +559,20 @@ export class FaceVerificationService {
             }
           }
         } else {
-          // Document self-consistency default (without live face)
+          // A document portrait by itself is not a 1:1 face comparison.
           if (fileBuffer) {
             faceDetectedInDoc = isIdentityDocument && fileBuffer.length > 50;
           }
-          similarityScore = faceDetectedInDoc ? 0.88 : 0.0;
-          status = faceDetectedInDoc ? FACE_VERIFICATION_STATUSES.MATCH : FACE_VERIFICATION_STATUSES.NO_FACE_DETECTED;
-          confidence = 0.91;
+          similarityScore = 0.0;
+          status = FACE_VERIFICATION_STATUSES.INCONCLUSIVE;
+          confidence = 0.0;
           metadata = {
             ...metadata,
-            similarity: similarityScore,
-            match: status === FACE_VERIFICATION_STATUSES.MATCH,
+            similarity: 0,
+            match: false,
             confidence,
             threshold: matchThreshold,
+            rejectionReason: 'A document image without a live reference cannot be reported as a face match.',
             liveness,
           };
         }

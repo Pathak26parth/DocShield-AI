@@ -1,0 +1,24 @@
+{
+  "version": "liveness_v1",
+  "status": "uncalibrated",
+  "dataset": null,
+  "reason": "No labeled live webcam and presentation-attack sequence corpus is available in this checkout. Liveness cannot pass until thresholds are fitted and validated on held-out subjects.",
+  "model": {
+    "name": "MiniFASNetV2",
+    "filename": "MiniFASNetV2.onnx",
+    "source": "https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/MiniFASNetV2.onnx",
+    "sha256": "b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907",
+    "license": "Apache-2.0",
+    "real_class_index": 1,
+    "crop_scale": 2.7,
+    "input_size": 80
+  },
+  "physical_parameters": {
+    "sampling_fps": 10,
+    "minimum_duration_seconds": 2,
+    "maximum_duration_seconds": 4,
+    "minimum_sampled_frames": 20,
+    "maximum_sampled_frames": 60
+  },
+  "thresholds": {}
+}

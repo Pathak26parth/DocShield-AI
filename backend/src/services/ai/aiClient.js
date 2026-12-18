@@ -62,6 +62,13 @@ export class AiClient {
       : '';
     return this._postForm(this._serviceUrl(`/api/v1/face/verify${query}`), formData, 'Face Verification');
   }
+
+  async verifyLiveness(videoBuffer, videoFilename, challengeActions) {
+    const formData = new FormData();
+    formData.append('video', new Blob([videoBuffer], { type: 'video/webm' }), videoFilename);
+    formData.append('challenge_actions_json', JSON.stringify(challengeActions));
+    return this._postForm(this._serviceUrl('/api/v1/face/liveness/challenge'), formData, 'Liveness Verification');
+  }
 }
 
 export const aiClient = new AiClient();

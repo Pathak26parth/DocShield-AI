@@ -16,6 +16,8 @@ export const faceVerificationSchema = z.object({
     .nullable()
     .optional(),
   livenessVideoBase64: z.string().nullable().optional(),
+  livenessChallengeId: z.string().uuid().optional(),
+  livenessNonce: z.string().min(32).max(128).optional(),
   simulateMismatch: z.boolean().optional(),
   simulateInconclusive: z.boolean().optional(),
   simulateNoFace: z.boolean().optional(),

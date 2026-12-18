@@ -12,7 +12,7 @@ import io
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 
 from core.logging import logger
 
@@ -171,6 +171,52 @@ async def check_liveness(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Liveness check failed: {str(e)}",
         )
+    finally:
+        if tmp_video:
+            try:
+                Path(tmp_video).unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+@router.post(
+    "/liveness/challenge",
+    summary="Verify a server-issued liveness challenge sequence",
+    responses={
+        400: {"description": "Invalid challenge video or action sequence"},
+        500: {"description": "Liveness analysis failed"},
+    },
+)
+async def check_liveness_challenge(
+    video: UploadFile = File(..., description="Short video sequence captured for the server-issued challenge"),
+    challenge_actions_json: str = Form(...),
+):
+    """Analyze a short frame sequence; the Node service validates nonce ownership/use."""
+    import json
+
+    try:
+        actions = json.loads(challenge_actions_json)
+        if not isinstance(actions, list) or not all(isinstance(action, str) for action in actions):
+            raise ValueError("challenge actions must be a JSON string array")
+        video_bytes = await video.read()
+        if not video_bytes:
+            raise ValueError("empty video sequence")
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid liveness challenge upload: {exc}")
+
+    tmp_video = None
+    suffix = Path(video.filename or "capture.webm").suffix.lower()
+    if suffix not in {".webm", ".mp4", ".mov"}:
+        suffix = ".webm"
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(video_bytes)
+            tmp_video = tmp.name
+        result = _get_service().verify_liveness_challenge(tmp_video, actions)
+        return result
+    except Exception as exc:
+        logger.error(f"Liveness challenge verification failed: {type(exc).__name__}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Liveness challenge analysis failed")
     finally:
         if tmp_video:
             try:
