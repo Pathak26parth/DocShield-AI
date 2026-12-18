@@ -92,6 +92,12 @@ export class DocumentRepository {
     const queryParams = [organizationId];
     let filtersSql = `WHERE d.organization_id = ? AND d.status != 'DELETED'`;
 
+    // Scope both the count and the page before applying pagination.
+    if (Object.hasOwn(params, 'uploadedBy')) {
+      filtersSql += ' AND d.uploaded_by = ?';
+      queryParams.push(params.uploadedBy);
+    }
+
     if (params.search) {
       filtersSql += ' AND (d.name LIKE ? OR d.original_filename LIKE ? OR d.description LIKE ?)';
       queryParams.push(`%${params.search}%`, `%${params.search}%`, `%${params.search}%`);
