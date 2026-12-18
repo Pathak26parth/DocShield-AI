@@ -6,7 +6,7 @@ import { AppError } from '../errors/AppError.js';
 import { AUDIT_ACTIONS } from '../config/constants.js';
 
 export class UserService {
-  formatUser(user) {
+  formatUser(user, authz = { roles: [], permissions: [] }) {
     return {
       id: user.id,
       name: user.name,
@@ -17,8 +17,8 @@ export class UserService {
       lastLoginAt: user.last_login_at ? new Date(user.last_login_at).toISOString() : null,
       createdAt: new Date(user.created_at).toISOString(),
       updatedAt: new Date(user.updated_at).toISOString(),
-      roles: [],
-      permissions: [],
+      roles: authz.roles || [],
+      permissions: authz.permissions || [],
     };
   }
 
@@ -27,7 +27,8 @@ export class UserService {
     if (!user) {
       throw AppError.notFound('User not found', 'USER_NOT_FOUND');
     }
-    return this.formatUser(user);
+    const authz = await userRepository.getUserRolesAndPermissions(user.id);
+    return this.formatUser(user, authz);
   }
 
   async updateProfile(userId, data) {
@@ -44,7 +45,8 @@ export class UserService {
       metadata: { fields: Object.keys(data) },
     });
 
-    return this.formatUser(updated);
+    const authz = await userRepository.getUserRolesAndPermissions(updated.id);
+    return this.formatUser(updated, authz);
   }
 
   async updatePassword(userId, currentPass, newPass) {
@@ -71,7 +73,8 @@ export class UserService {
 
   async listUsers(page = 1, limit = 10, search = null) {
     const { users, total } = await userRepository.list(page, limit, search);
-    const sanitizedUsers = users.map((u) => this.formatUser(u));
+    const roleMap = await userRepository.getRolesForUsers(users.map((u) => u.id));
+    const sanitizedUsers = users.map((u) => this.formatUser(u, { roles: roleMap.get(u.id) || [], permissions: [] }));
     return { users: sanitizedUsers, total };
   }
 
@@ -80,7 +83,8 @@ export class UserService {
     if (!user) {
       throw AppError.notFound('User not found', 'USER_NOT_FOUND');
     }
-    return this.formatUser(user);
+    const authz = await userRepository.getUserRolesAndPermissions(user.id);
+    return this.formatUser(user, authz);
   }
 
   async createUserByAdmin(data, adminUserId) {
@@ -98,6 +102,10 @@ export class UserService {
       emailVerified: data.emailVerified ?? true,
     });
 
+    if (Array.isArray(data.roles) && data.roles.length > 0) {
+      await userRepository.assignRolesBySlug(user.id, data.roles);
+    }
+
     await auditService.log({
       actorUserId: adminUserId,
       action: AUDIT_ACTIONS.USER_CREATED,
@@ -106,7 +114,8 @@ export class UserService {
       metadata: { email: user.email },
     });
 
-    return this.formatUser(user);
+    const authz = await userRepository.getUserRolesAndPermissions(user.id);
+    return this.formatUser(user, authz);
   }
 
   async updateUserByAdmin(id, data, adminUserId) {
@@ -123,7 +132,8 @@ export class UserService {
       metadata: data,
     });
 
-    return this.formatUser(user);
+    const authz = await userRepository.getUserRolesAndPermissions(user.id);
+    return this.formatUser(user, authz);
   }
 
   async deleteUserByAdmin(id, adminUserId) {

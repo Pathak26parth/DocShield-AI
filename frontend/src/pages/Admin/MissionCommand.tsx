@@ -646,8 +646,10 @@ export const MissionCommandPage: React.FC = () => {
                 {(watchlistItems.length > 0 ? watchlistItems : overview?.topWatchlists || []).map((w: any) => (
                   <Card key={w.id} className="p-4 border-[var(--threat)]/30 bg-[var(--threat)]/5 space-y-2 font-mono text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-sm text-[var(--text-1)]">{w.first_name} {w.last_name}</span>
-                      <Badge variant="threat" size="sm">RED NOTICE ({w.risk_severity || 'HIGH'})</Badge>
+                      <span className="font-bold text-sm text-[var(--text-1)]">
+                        {w.full_name || [w.first_name, w.last_name].filter(Boolean).join(' ') || 'Unnamed Subject'}
+                      </span>
+                      <Badge variant="threat" size="sm">RED NOTICE ({w.risk_level || w.risk_severity || 'HIGH'})</Badge>
                     </div>
                     <div className="text-[var(--text-2)]">Doc Number: <span className="font-bold text-[var(--accent)]">{w.document_number || 'N/A'}</span></div>
                     <div className="text-[var(--threat)] font-semibold">Reason: {w.reason}</div>

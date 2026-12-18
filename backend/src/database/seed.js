@@ -198,17 +198,66 @@ export async function seedDatabase() {
   }
   console.log(`✅ Seeded ${ROLES_LIST.length} system roles and role-permission mappings.`);
 
-  // Clean up legacy dummy account if present
+  // Clean up legacy dummy account if present and unreferenced
   const oldLegacyAdmin = await db.queryOne('SELECT id FROM users WHERE email = ?;', ['admin123@gmail.com']);
   if (oldLegacyAdmin) {
-    await db.execute('DELETE FROM users WHERE email = ?;', ['admin123@gmail.com']);
-    console.log('🗑️ Cleaned up legacy admin123@gmail.com account.');
+    const refs = await db.queryOne(
+      `SELECT
+         (SELECT COUNT(*) FROM organizations WHERE created_by = ?) AS orgCount,
+         (SELECT COUNT(*) FROM documents WHERE uploaded_by = ?) AS docCount,
+         (SELECT COUNT(*) FROM document_versions WHERE uploaded_by = ?) AS versionCount;`,
+      [oldLegacyAdmin.id, oldLegacyAdmin.id, oldLegacyAdmin.id]
+    );
+    const totalRefs = Number(refs?.orgCount || 0) + Number(refs?.docCount || 0) + Number(refs?.versionCount || 0);
+    if (totalRefs === 0) {
+      await db.execute('DELETE FROM users WHERE id = ?;', [oldLegacyAdmin.id]);
+      console.log('🗑️ Cleaned up legacy admin123@gmail.com account.');
+    } else {
+      console.log('⏩ Skipped cleanup of legacy admin123@gmail.com account (referenced by existing records).');
+    }
   }
 
-  // 3. Seed Fixed Admin User (demo@gmail.com / Demo@123)
-  const fixedAdminEmail = 'demo@gmail.com';
+  // 3. Seed System Super Admin User (admin@gmail.com / Admin@123)
+  const superAdminRoleId = roleIdMap.get('super_admin');
+  const officerRoleId = roleIdMap.get('screening_officer');
+
+  const systemAdminEmail = 'admin@gmail.com';
+  let systemAdminId;
+  const existingSystemAdmin = await db.queryOne('SELECT id FROM users WHERE email = ?;', [systemAdminEmail]);
+
+  if (!existingSystemAdmin) {
+    systemAdminId = uuidv4();
+    const salt = await bcrypt.genSalt(env.BCRYPT_SALT_ROUNDS);
+    const passwordHash = await bcrypt.hash('Admin@123', salt);
+
+    await db.execute(
+      `INSERT INTO users (id, name, email, password_hash, status, email_verified)
+       VALUES (?, ?, ?, ?, 'ACTIVE', TRUE);`,
+      [systemAdminId, 'System Administrator', systemAdminEmail, passwordHash]
+    );
+    console.log(`✅ Seeded System Admin user: ${systemAdminEmail} (Password: Admin@123)`);
+  } else {
+    systemAdminId = existingSystemAdmin.id;
+    const salt = await bcrypt.genSalt(env.BCRYPT_SALT_ROUNDS);
+    const passwordHash = await bcrypt.hash('Admin@123', salt);
+    await db.execute(
+      'UPDATE users SET password_hash = ?, name = ?, status = "ACTIVE", email_verified = TRUE WHERE id = ?;',
+      [passwordHash, 'System Administrator', systemAdminId]
+    );
+    console.log(`⏩ Synchronized credentials for System Admin user ${systemAdminEmail}.`);
+  }
+
+  if (superAdminRoleId) {
+    await db.execute(
+      'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
+      [systemAdminId, superAdminRoleId]
+    );
+  }
+
+  // 3b. Seed Demo Operator User (demo@gmail.com / Demo@123) as non-admin screening officer
+  const fixedDemoEmail = 'demo@gmail.com';
   let fixedAdminId;
-  const existingFixedAdmin = await db.queryOne('SELECT id FROM users WHERE email = ?;', [fixedAdminEmail]);
+  const existingFixedAdmin = await db.queryOne('SELECT id FROM users WHERE email = ?;', [fixedDemoEmail]);
 
   if (!existingFixedAdmin) {
     fixedAdminId = uuidv4();
@@ -218,25 +267,25 @@ export async function seedDatabase() {
     await db.execute(
       `INSERT INTO users (id, name, email, password_hash, status, email_verified)
        VALUES (?, ?, ?, ?, 'ACTIVE', TRUE);`,
-      [fixedAdminId, 'Border Control Administrator', fixedAdminEmail, passwordHash]
+      [fixedAdminId, 'Demo Screening Operator', fixedDemoEmail, passwordHash]
     );
-
-    const superAdminRoleId = roleIdMap.get('super_admin');
-    if (superAdminRoleId) {
-      await db.execute(
-        'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
-        [fixedAdminId, superAdminRoleId]
-      );
-    }
-
-    console.log(`✅ Seeded Fixed Admin user: ${fixedAdminEmail} (Password: Demo@123)`);
+    console.log(`✅ Seeded Demo user: ${fixedDemoEmail} (Password: Demo@123)`);
   } else {
     fixedAdminId = existingFixedAdmin.id;
-    // Ensure password is synchronized to Demo@123
     const salt = await bcrypt.genSalt(env.BCRYPT_SALT_ROUNDS);
     const passwordHash = await bcrypt.hash('Demo@123', salt);
     await db.execute('UPDATE users SET password_hash = ?, status = "ACTIVE", email_verified = TRUE WHERE id = ?;', [passwordHash, fixedAdminId]);
-    console.log(`⏩ Synchronized password for Fixed Admin user ${fixedAdminEmail}.`);
+    console.log(`⏩ Synchronized password for Demo user ${fixedDemoEmail}.`);
+  }
+
+  if (superAdminRoleId) {
+    await db.execute('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?;', [fixedAdminId, superAdminRoleId]);
+  }
+  if (officerRoleId) {
+    await db.execute(
+      'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
+      [fixedAdminId, officerRoleId]
+    );
   }
 
   // 4. Seed Standard Admin User (admin@docshield.ai / AdminPassword123!) for test suites
@@ -308,7 +357,7 @@ export async function seedDatabase() {
         'DocShield Global Security Operations',
         defaultOrgSlug,
         'Primary security operations center for international document screening and fraud intelligence.',
-        fixedAdminId || adminId,
+        systemAdminId || fixedAdminId || adminId,
       ]
     );
     console.log(`✅ Seeded Default Organization: DocShield Global Security Operations (${defaultOrgSlug})`);
@@ -317,9 +366,28 @@ export async function seedDatabase() {
     console.log(`⏩ Default organization ${defaultOrgSlug} already exists.`);
   }
 
-  // Map Fixed Admin to Org
-  const superAdminRoleId = roleIdMap.get('super_admin');
-  if (fixedAdminId && defaultOrgId && superAdminRoleId) {
+  // Map System Admin (admin@gmail.com) to Org
+  if (systemAdminId && defaultOrgId && superAdminRoleId) {
+    const existingMember = await db.queryOne(
+      'SELECT id FROM organization_members WHERE organization_id = ? AND user_id = ?;',
+      [defaultOrgId, systemAdminId]
+    );
+    if (!existingMember) {
+      await db.execute(
+        `INSERT INTO organization_members (id, organization_id, user_id, role_id, status)
+         VALUES (?, ?, ?, ?, 'ACTIVE');`,
+        [uuidv4(), defaultOrgId, systemAdminId, superAdminRoleId]
+      );
+    } else {
+      await db.execute(
+        'UPDATE organization_members SET role_id = ?, status = "ACTIVE" WHERE id = ?;',
+        [superAdminRoleId, existingMember.id]
+      );
+    }
+  }
+
+  // Map Demo User to Org as screening_officer
+  if (fixedAdminId && defaultOrgId && officerRoleId) {
     const existingMember = await db.queryOne(
       'SELECT id FROM organization_members WHERE organization_id = ? AND user_id = ?;',
       [defaultOrgId, fixedAdminId]
@@ -328,7 +396,12 @@ export async function seedDatabase() {
       await db.execute(
         `INSERT INTO organization_members (id, organization_id, user_id, role_id, status)
          VALUES (?, ?, ?, ?, 'ACTIVE');`,
-        [uuidv4(), defaultOrgId, fixedAdminId, superAdminRoleId]
+        [uuidv4(), defaultOrgId, fixedAdminId, officerRoleId]
+      );
+    } else {
+      await db.execute(
+        'UPDATE organization_members SET role_id = ? WHERE id = ?;',
+        [officerRoleId, existingMember.id]
       );
     }
   }
@@ -349,7 +422,6 @@ export async function seedDatabase() {
   }
 
   // Map Officer to Org
-  const officerRoleId = roleIdMap.get('screening_officer');
   if (officerId && defaultOrgId && officerRoleId) {
     const existingMember = await db.queryOne(
       'SELECT id FROM organization_members WHERE organization_id = ? AND user_id = ?;',

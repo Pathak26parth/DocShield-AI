@@ -14,7 +14,8 @@ import { membershipRepository } from '../repositories/membership.repository.js';
 import { AUDIT_ACTIONS } from '../config/constants.js';
 
 export class AuthService {
-  getSanitizedUser(user) {
+  async getSanitizedUser(user) {
+    const { roles, permissions } = await userRepository.getUserRolesAndPermissions(user.id);
     return {
       id: user.id,
       name: user.name,
@@ -25,8 +26,8 @@ export class AuthService {
       lastLoginAt: user.last_login_at ? new Date(user.last_login_at).toISOString() : null,
       createdAt: new Date(user.created_at).toISOString(),
       updatedAt: new Date(user.updated_at).toISOString(),
-      roles: [],
-      permissions: [],
+      roles,
+      permissions,
     };
   }
 
@@ -79,13 +80,14 @@ export class AuthService {
       emailVerified: false,
     });
 
-    // Auto-join to default security organization
+    // Auto-join to default security organization with default screening_officer role
     try {
-      const defaultOrg = await organizationRepository.findBySlug('global-security');
-      if (defaultOrg) {
-        const defaultRoleRows = await db.query('SELECT id FROM roles LIMIT 1');
-        const defaultRoleId = defaultRoleRows[0]?.id;
-        if (defaultRoleId) {
+      const defaultRoleRows = await db.query("SELECT id FROM roles WHERE slug = 'screening_officer' LIMIT 1");
+      const defaultRoleId = defaultRoleRows[0]?.id;
+      if (defaultRoleId) {
+        await db.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);', [user.id, defaultRoleId]);
+        const defaultOrg = await organizationRepository.findBySlug('global-security');
+        if (defaultOrg) {
           await membershipRepository.addMember({
             id: uuidv4(),
             organizationId: defaultOrg.id,
@@ -112,7 +114,7 @@ export class AuthService {
 
     emailService.sendVerificationEmail(user.email, rawVerificationToken).catch(() => {});
 
-    const sanitizedUser = this.getSanitizedUser(user);
+    const sanitizedUser = await this.getSanitizedUser(user);
     const tokens = await this.issueTokens(sanitizedUser, null, meta);
 
     await auditService.log({

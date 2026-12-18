@@ -64,6 +64,12 @@ export async function runMigrations() {
             console.log('⏩ Columns already exist in document_versions, skipping execution of migration 028.');
             shouldExecute = false;
           }
+        } else if (file === '030_add_document_org_created_index.sql') {
+          const [indexes] = await dbConn.query('SHOW INDEX FROM documents WHERE Key_name = "idx_doc_org_created_id";');
+          if (indexes.length > 0) {
+            console.log('⏩ Index idx_doc_org_created_id already exists on documents, skipping execution of migration 030.');
+            shouldExecute = false;
+          }
         }
 
         if (shouldExecute) {

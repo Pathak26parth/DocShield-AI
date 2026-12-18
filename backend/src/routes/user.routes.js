@@ -1,7 +1,7 @@
 // src/routes/user.routes.js
 import { Router } from 'express';
 import { userController } from '../controllers/user.controller.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, requireSuperAdmin } from '../middleware/auth.middleware.js';
 import { validateBody } from '../middleware/validate.middleware.js';
 import {
   updateMeSchema,
@@ -18,10 +18,10 @@ router.patch('/me', requireAuth, validateBody(updateMeSchema), userController.up
 router.patch('/me/password', requireAuth, validateBody(updatePasswordSchema), userController.updatePassword);
 
 // Administrative User Management endpoints
-router.get('/', requireAuth, userController.listUsers);
-router.get('/:id', requireAuth, userController.getUserById);
-router.post('/', requireAuth, validateBody(createUserAdminSchema), userController.createUser);
-router.patch('/:id', requireAuth, validateBody(updateUserAdminSchema), userController.updateUser);
-router.delete('/:id', requireAuth, userController.deleteUser);
+router.get('/', requireAuth, requireSuperAdmin, userController.listUsers);
+router.get('/:id', requireAuth, requireSuperAdmin, userController.getUserById);
+router.post('/', requireAuth, requireSuperAdmin, validateBody(createUserAdminSchema), userController.createUser);
+router.patch('/:id', requireAuth, requireSuperAdmin, validateBody(updateUserAdminSchema), userController.updateUser);
+router.delete('/:id', requireAuth, requireSuperAdmin, userController.deleteUser);
 
 export default router;

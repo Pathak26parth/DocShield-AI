@@ -17,7 +17,7 @@ export const resolveOrganization = async (req, res, next) => {
 
     if (!orgId) {
       // Graceful fallback: check if user belongs to an active organization
-      const userOrgs = await organizationRepository.findByUserId(req.user.userId);
+      const userOrgs = await organizationRepository.findUserOrganizations(req.user.userId);
       if (userOrgs && userOrgs.length > 0) {
         orgId = userOrgs[0].id;
       } else if (req.user.roles && req.user.roles.includes('super_admin')) {

@@ -123,6 +123,71 @@ export class UserRepository {
 
     return { users, total };
   }
+
+  async getUserRolesAndPermissions(userId) {
+    if (!userId) return { roles: [], permissions: [] };
+
+    const roleRows = await db.query(
+      `SELECT DISTINCT r.slug
+       FROM user_roles ur
+       INNER JOIN roles r ON ur.role_id = r.id
+       WHERE ur.user_id = ?;`,
+      [userId]
+    );
+    const roles = roleRows.map((r) => r.slug);
+
+    if (roles.length === 0) {
+      return { roles: [], permissions: [] };
+    }
+
+    const permRows = await db.query(
+      `SELECT DISTINCT p.slug
+       FROM user_roles ur
+       INNER JOIN role_permissions rp ON ur.role_id = rp.role_id
+       INNER JOIN permissions p ON rp.permission_id = p.id
+       WHERE ur.user_id = ?;`,
+      [userId]
+    );
+    const permissions = permRows.map((p) => p.slug);
+
+    return { roles, permissions };
+  }
+
+  async getRolesForUsers(userIds = []) {
+    if (!userIds || userIds.length === 0) return new Map();
+
+    const placeholders = userIds.map(() => '?').join(',');
+    const rows = await db.query(
+      `SELECT ur.user_id, r.slug
+       FROM user_roles ur
+       INNER JOIN roles r ON ur.role_id = r.id
+       WHERE ur.user_id IN (${placeholders});`,
+      userIds
+    );
+
+    const roleMap = new Map();
+    for (const row of rows) {
+      if (!roleMap.has(row.user_id)) roleMap.set(row.user_id, []);
+      roleMap.get(row.user_id).push(row.slug);
+    }
+    return roleMap;
+  }
+
+  async assignRolesBySlug(userId, roleSlugs = []) {
+    if (!userId || !Array.isArray(roleSlugs) || roleSlugs.length === 0) return;
+
+    const placeholders = roleSlugs.map(() => '?').join(',');
+    const roleRows = await db.query(
+      `SELECT id FROM roles WHERE slug IN (${placeholders});`,
+      roleSlugs
+    );
+    for (const row of roleRows) {
+      await db.execute(
+        'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
+        [userId, row.id]
+      );
+    }
+  }
 }
 
 export const userRepository = new UserRepository();

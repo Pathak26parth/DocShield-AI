@@ -99,8 +99,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const hasRole = (roleInput: string | string[]): boolean => {
-    if (!user) return false;
-    if (!user.roles || user.roles.length === 0 || user.roles.includes('super_admin')) return true;
+    if (!user || !user.roles || user.roles.length === 0) return false;
+    if (user.roles.includes('super_admin')) return true;
 
     const required = Array.isArray(roleInput) ? roleInput : [roleInput];
     return required.some((r) => user.roles?.includes(r));
@@ -108,15 +108,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = (permissionInput: string | string[]): boolean => {
     if (!user) return false;
-    if (!user.permissions || user.permissions.length === 0 || user.roles?.includes('super_admin')) return true;
+    if (user.roles?.includes('super_admin')) return true;
+    if (!user.permissions || user.permissions.length === 0) return false;
 
     const required = Array.isArray(permissionInput) ? permissionInput : [permissionInput];
     const userPerms = new Set(user.permissions || []);
     return required.every((p) => userPerms.has(p));
   };
 
-  const isSuperAdmin = true;
-  const isAdmin = true;
+  const roles = user?.roles || [];
+  const isSuperAdmin = Boolean(user && roles.includes('super_admin'));
+  const isAdmin = Boolean(user && (isSuperAdmin || roles.includes('org_admin') || roles.includes('admin')));
 
   const value: AuthContextType = {
     user,

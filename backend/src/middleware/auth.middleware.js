@@ -18,20 +18,32 @@ export const requireAuth = async (req, res, next) => {
       throw AppError.unauthorized('User account has been disabled or removed', 'AUTH_ACCOUNT_DISABLED');
     }
 
+    const authz = await userRepository.getUserRolesAndPermissions(user.id);
+
     req.user = {
       userId: user.id,
       id: user.id,
       email: user.email,
       name: user.name,
       status: user.status,
-      roles: [],
-      permissions: [],
+      roles: authz.roles,
+      permissions: authz.permissions,
     };
 
     next();
   } catch (error) {
     next(error);
   }
+};
+
+export const requireSuperAdmin = (req, res, next) => {
+  if (!req.user) {
+    return next(AppError.unauthorized('Authentication required', 'AUTH_TOKEN_MISSING'));
+  }
+  if (!req.user.roles?.includes('super_admin')) {
+    return next(AppError.forbidden('Administrator clearance required', 'ADMIN_ACCESS_REQUIRED'));
+  }
+  return next();
 };
 
 export const optionalAuth = async (req, res, next) => {
