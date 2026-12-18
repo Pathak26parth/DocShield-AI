@@ -49,6 +49,7 @@ from image_tampering.fusion.config import (
 )
 from image_tampering.fusion.model_features import extract_feature_vector
 from image_tampering.fusion.model import predict_fusion_model
+from image_tampering.calibration.loader import supporting_only_detectors
 from image_tampering.fusion.learning_config import (
     FUSION_HIGH_SCORE,
     FUSION_MULTI_STRONG_SIGNAL_COUNT,
@@ -93,6 +94,14 @@ def fuse(
     FusionEvidence with overall score, fused regions, and explanations.
     """
     logger.info("[PHASE 8] Evidence Fusion Started")
+
+    # Some detector outputs are useful for context but are too common on
+    # benign scans/re-encoded uploads to independently escalate tampering.
+    # Keep their role in versioned calibration so it can be changed without
+    # deleting or rewriting detector code.
+    supporting_only = supporting_only_detectors()
+    active_attack_keys = tuple(key for key in ATTACK_SIGNAL_KEYS if key not in supporting_only)
+    active_evidence_keys = tuple(key for key in TAMPERING_EVIDENCE_KEYS if key not in supporting_only)
 
     # ── Step 1: Normalise detector scores ────────────────────────────────────
     normalised_map, available, unavailable = normalize_all_signals(signals)
@@ -192,7 +201,7 @@ def fuse(
         safety_floor = 0
         has_tampering_evidence = any(
             (scoring_scores.get(key) or 0) >= FUSION_MODEL_EVIDENCE_GATE_THRESHOLD
-            for key in TAMPERING_EVIDENCE_KEYS
+            for key in active_evidence_keys
         ) or signals.semantic_signal_count > 0
         if not has_tampering_evidence:
             model_score = min(model_score, FUSION_LOW_SCORE_MAX)
@@ -203,13 +212,13 @@ def fuse(
             explanations.append("A high-confidence hand-written detector rule set a configured safety floor.")
         strong_signal_count = sum(
             (scoring_scores.get(key) or 0) >= FUSION_MULTI_STRONG_SIGNAL_THRESHOLD
-            for key in TAMPERING_EVIDENCE_KEYS
+            for key in active_evidence_keys
         )
         if strong_signal_count >= FUSION_MULTI_STRONG_SIGNAL_COUNT:
             safety_floor = max(safety_floor, FUSION_MULTI_STRONG_SIGNAL_FLOOR)
             explanations.append("Three independent strong detector hits set the configured HIGH safety floor.")
         moderate_attack_keys = [
-            key for key in ATTACK_SIGNAL_KEYS
+            key for key in active_attack_keys
             if (scoring_scores.get(key) or 0) >= MODERATE_SIGNAL_THRESHOLD
         ]
         localized_attack_keys = {
@@ -225,7 +234,7 @@ def fuse(
             explanations.append("Multiple moderate detector scores lacked localized evidence; the result is capped below HIGH for review.")
         elif any(
             (scoring_scores.get(key) or 0) >= SINGLE_SIGNAL_ESCALATION_THRESHOLD
-            for key in ATTACK_SIGNAL_KEYS
+            for key in active_attack_keys
         ):
             safety_floor = max(safety_floor, FUSION_MEDIUM_SCORE)
             explanations.append(f"A single strong detector hit set a MEDIUM floor ({FUSION_MEDIUM_SCORE}).")
@@ -265,7 +274,21 @@ def fuse(
         overall_level=overall_level,
     ))
     if model_prediction is None:
-        explanations.extend(escalation_reasons(scoring_scores))
+        moderate_keys = [
+            key for key in active_attack_keys
+            if (scoring_scores.get(key) or 0) >= MODERATE_SIGNAL_THRESHOLD
+        ]
+        localized_keys = {key for key in moderate_keys if raw_signal_regions_map.get(key)}
+        if len(localized_keys) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
+            explanations.append(
+                f"Two or more localized moderate detector hits set a HIGH floor ({FUSION_HIGH_SCORE})."
+            )
+        elif len(moderate_keys) >= MIN_LOCALIZED_ATTACK_SIGNALS_FOR_HIGH:
+            explanations.append(
+                "Multiple moderate detector scores lacked localized evidence; the result is capped below HIGH for review."
+            )
+        else:
+            explanations.extend(escalation_reasons(scoring_scores))
 
     # ── Assemble FusionEvidence ───────────────────────────────────────────────
     return FusionEvidence(

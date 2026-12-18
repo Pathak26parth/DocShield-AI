@@ -27,7 +27,11 @@ const CATEGORY_MAP = {
   copy_move: TAMPERING_CATEGORIES.PHOTO_SUBSTITUTION,
   ela: TAMPERING_CATEGORIES.COMPRESSION_ANOMALY,
   noise: TAMPERING_CATEGORIES.COMPRESSION_ANOMALY,
+  double_jpeg: TAMPERING_CATEGORIES.COMPRESSION_ANOMALY,
   metadata: TAMPERING_CATEGORIES.METADATA_MISMATCH,
+  pdf_forensics: TAMPERING_CATEGORIES.METADATA_MISMATCH,
+  photo_replacement: TAMPERING_CATEGORIES.PHOTO_SUBSTITUTION,
+  recapture: TAMPERING_CATEGORIES.COMPRESSION_ANOMALY,
   stamp: TAMPERING_CATEGORIES.STAMP_IRREGULARITY,
   stamp_forgery: TAMPERING_CATEGORIES.STAMP_IRREGULARITY,
   STAMP_FORGERY: TAMPERING_CATEGORIES.STAMP_IRREGULARITY,
@@ -145,7 +149,9 @@ export class TamperingDetectorService {
         riskLevel,
       },
     });
-    const hasTamperingDetected = ['SUSPICIOUS', 'TAMPERED'].includes(tamperingDecision.outcome);
+    // Keep the legacy boolean semantically strict. Review states have their own
+    // outcome field and must not be rendered as a confirmed tampering finding.
+    const hasTamperingDetected = tamperingDecision.outcome === 'TAMPERED';
 
     // 4. Transform regions & signal evidence to database indicators
     const indicators = [];

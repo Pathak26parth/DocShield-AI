@@ -12,6 +12,62 @@ from document_detection.validation.rules import RuleSet
 from core.config import settings
 from core.logging import logger
 
+
+def _normalize_mrz_numeric_positions(line2: str) -> str:
+    """Correct numeric OCR glyphs and uniquely resolvable MRZ number glyphs."""
+    characters = list((line2 or "").upper())
+    confusion_map = {"O": "0", "I": "1", "S": "5", "B": "8"}
+    positions = [9, 19, 27]
+    positions.extend(range(13, min(19, len(characters))))
+    positions.extend(range(21, min(27, len(characters))))
+    for index in positions:
+        if index < len(characters):
+            characters[index] = confusion_map.get(characters[index], characters[index])
+
+    def check_digit(value: str) -> int:
+        weights = (7, 3, 1)
+        total = 0
+        for index, char in enumerate(value):
+            if char == "<":
+                number = 0
+            elif char.isdigit():
+                number = int(char)
+            elif "A" <= char <= "Z":
+                number = ord(char) - 55
+            else:
+                number = 0
+            total += number * weights[index % 3]
+        return total % 10
+
+    if len(characters) >= 10 and characters[9].isdigit():
+        raw_number = "".join(characters[:9])
+        passport_number = raw_number.rstrip("<")
+        country = "".join(characters[10:13]).replace("1ND", "IND")
+        number_patterns = []
+        if re.fullmatch(r"[A-Z][A-Z0-9]{7}", passport_number):
+            number_patterns.append((1, re.compile(r"[A-Z]\d{7}")))
+        if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{6,7}", passport_number):
+            number_patterns.append((2, re.compile(r"[A-Z]{2}\d{6,7}")))
+        if country == "IND" and number_patterns and check_digit(raw_number) != int(characters[9]):
+            alternatives = {"O": "0", "I": "1", "S": "5", "B": "8"}
+            valid_candidates = set()
+            for numeric_start, pattern in number_patterns:
+                candidates = {raw_number}
+                for index in range(numeric_start, len(passport_number)):
+                    replacement = alternatives.get(raw_number[index])
+                    if replacement:
+                        candidates.update(
+                            f"{candidate[:index]}{replacement}{candidate[index + 1:]}"
+                            for candidate in tuple(candidates)
+                        )
+                valid_candidates.update(
+                    candidate for candidate in candidates
+                    if pattern.fullmatch(candidate.rstrip("<")) and check_digit(candidate) == int(characters[9])
+                )
+            if len(valid_candidates) == 1:
+                characters[:9] = next(iter(valid_candidates))
+    return "".join(characters)
+
 class PassportValidator(BaseDocumentValidator):
     """Validates extracted passport fields.
     Requirements: 11.1-11.10
@@ -212,6 +268,7 @@ class PassportValidator(BaseDocumentValidator):
                 l1, l2 = lines[0], lines[1]
                 if l2.startswith("P") and not l1.startswith("P"):
                     l1, l2 = l2, l1
+                l2 = _normalize_mrz_numeric_positions(l2)
                 if len(l2) >= 28:
                     def calc_check(s: str) -> int:
                         weights = [7, 3, 1]

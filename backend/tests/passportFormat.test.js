@@ -25,6 +25,9 @@ AT983807<0IND0608266M36062963067652860226<36
     assert.strictEqual(fields.givenNames.value, 'PARTH');
     assert.strictEqual(fields.personalNumber.value, '3067652860226');
     assert.strictEqual(fields.mrzValidation.value.isValid, true);
+    assert.strictEqual(fields.mrz_passport_number.value, 'AT983807');
+    assert.strictEqual(fields.mrz_name.value, 'PARTH PATHAK');
+    assert.strictEqual(fields.mrz_nationality.value, 'IND');
     assert.strictEqual(fields.mrzValidation.value.docNumberCheck.valid, true);
     assert.strictEqual(fields.mrzValidation.value.dobCheck.valid, true);
     assert.strictEqual(fields.mrzValidation.value.expiryCheck.valid, true);
@@ -51,6 +54,40 @@ E7251023<2IND8101246M13111303<<<<<<<<<<<<<<2
     assert.strictEqual(fields.mrzValidation.value.docNumberCheck.valid, true);
     assert.strictEqual(fields.mrzValidation.value.dobCheck.valid, true);
     assert.strictEqual(fields.mrzValidation.value.expiryCheck.valid, true);
+  });
+
+  test('Common OCR digit confusions in numeric MRZ positions do not fail a genuine checksum', async () => {
+    const validLine2 = 'AT983807<0IND0608266M36062963067652860226<36';
+    const ocrLine2 = `${validLine2.slice(0, 13)}O${validLine2.slice(14)}`;
+    const fields = PassportParser.parse(`P<INDPATHAK<<PARTH<<<<<<<<<<<<<<<<<<<<<<<<<<<\n${ocrLine2}`);
+
+    assert.equal(fields.dateOfBirth.value, '2006-08-26');
+    assert.equal(fields.mrzValidation.value.isValid, true);
+    assert.equal(fields.mrzValidation.value.dobCheck.valid, true);
+
+    const validation = await validationService.validateDocument(fields, 'PASSPORT');
+    assert.equal(validation.checks.mrzCheck.status, 'PASSED');
+    assert.equal(validation.findings.some((finding) => finding.rule === 'ICAO_9303_CHECKSUM_FAILURE'), false);
+  });
+
+  test('Indian passport document-number OCR ambiguity is corrected only by a unique ICAO checksum match', () => {
+    const line2 = 'E7O51023<0IND8101246M13111303<<<<<<<<<<<<<<2';
+    const fields = PassportParser.parse(`P<INDPATHAK<<MAULIKKUMAR<ARUNKUMAR<<<<<<<<<<<\n${line2}`);
+
+    assert.equal(fields.passportNumber.value, 'E7051023');
+    assert.equal(fields.mrzValidation.value.docNumberCheck.valid, true);
+    assert.equal(fields.mrzLines.value[1].slice(0, 10), 'E7051023<0');
+  });
+
+  test('A zero document-number check digit is not accepted when ICAO expects another digit', () => {
+    const validLine2 = 'AT983807<0IND0608266M36062963067652860226<36';
+    const invalidLine2 = `${validLine2.slice(0, 9)}9${validLine2.slice(10)}`;
+    const fields = PassportParser.parse(`P<INDPATHAK<<PARTH<<<<<<<<<<<<<<<<<<<<<<<<<<<\n${invalidLine2}`);
+
+    assert.equal(fields.mrzValidation.value.docNumberCheck.expected, '0');
+    assert.equal(fields.mrzValidation.value.docNumberCheck.actual, '9');
+    assert.equal(fields.mrzValidation.value.docNumberCheck.valid, false);
+    assert.equal(fields.mrzValidation.value.isValid, false);
   });
 
   test('New Format Indian Passport Visual Inspection Zone Layout', () => {

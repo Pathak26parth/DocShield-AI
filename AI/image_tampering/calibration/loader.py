@@ -41,3 +41,12 @@ def informational_only_detectors() -> frozenset[str]:
         for name, config in calibration.get("detectors", {}).items()
         if isinstance(config, dict) and config.get("role") == "informational_only"
     )
+
+
+def supporting_only_detectors() -> frozenset[str]:
+    calibration = load_detector_calibration()
+    return frozenset(
+        name
+        for name, config in calibration.get("detectors", {}).items()
+        if isinstance(config, dict) and config.get("role") == "supporting_only"
+    )

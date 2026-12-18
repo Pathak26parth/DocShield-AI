@@ -46,6 +46,18 @@ function normDate(dateStr) {
   return dateStr;
 }
 
+function normalizeMrzNumericPositions(line2) {
+  const characters = String(line2 || '').toUpperCase().split('');
+  const digitAt = (index) => {
+    if (index < 0 || index >= characters.length) return;
+    characters[index] = ({ O: '0', I: '1', S: '5', B: '8' })[characters[index]] || characters[index];
+  };
+  [9, 19, 27].forEach(digitAt);
+  for (let index = 13; index < Math.min(19, characters.length); index += 1) digitAt(index);
+  for (let index = 21; index < Math.min(27, characters.length); index += 1) digitAt(index);
+  return characters.join('');
+}
+
 // Verhoeff Algorithm multiplication and permutation tables for Indian Aadhaar validation
 const VERHOEFF_D = [
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
@@ -339,6 +351,7 @@ export class DocumentValidationService {
           line1 = mrzLines[1];
           line2 = mrzLines[0];
         }
+        line2 = normalizeMrzNumericPositions(line2);
 
         if (line2.length >= 28) {
           const rawDocNum = line2.substring(0, 9);

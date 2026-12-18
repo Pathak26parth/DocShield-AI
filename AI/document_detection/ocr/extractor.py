@@ -70,6 +70,52 @@ def _empty(name: str) -> ExtractedField:
     return ExtractedField(name=name, value=None, confidence=None)
 
 
+def _normalize_passport_mrz_line2(line2: str) -> str:
+    """Normalize TD3 numeric columns and checksum-resolvable doc-number OCR."""
+    characters = list((line2 or "").upper())
+    positions = [9, 19, 27, *range(13, min(19, len(characters))), *range(21, min(27, len(characters)))]
+    for index in positions:
+        if index < len(characters):
+            characters[index] = {"O": "0", "I": "1", "S": "5", "B": "8"}.get(characters[index], characters[index])
+
+    def check_digit(value: str) -> int:
+        weights = (7, 3, 1)
+        total = 0
+        for index, char in enumerate(value):
+            numeric = 0 if char == "<" else int(char) if char.isdigit() else ord(char) - 55 if "A" <= char <= "Z" else 0
+            total += numeric * weights[index % 3]
+        return total % 10
+
+    if len(characters) >= 10 and characters[9].isdigit():
+        number = "".join(characters[:9])
+        visible_number = number.rstrip("<")
+        country = "".join(characters[10:13]).replace("1ND", "IND")
+        patterns = []
+        if re.fullmatch(r"[A-Z][A-Z0-9]{7}", visible_number):
+            patterns.append((1, re.compile(r"[A-Z]\d{7}")))
+        if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{6,7}", visible_number):
+            patterns.append((2, re.compile(r"[A-Z]{2}\d{6,7}")))
+        if country == "IND" and patterns and check_digit(number) != int(characters[9]):
+            alternatives = {"O": "0", "I": "1", "S": "5", "B": "8"}
+            valid = set()
+            for numeric_start, pattern in patterns:
+                candidates = {number}
+                for index in range(numeric_start, len(visible_number)):
+                    replacement = alternatives.get(number[index])
+                    if replacement:
+                        candidates.update(
+                            f"{candidate[:index]}{replacement}{candidate[index + 1:]}"
+                            for candidate in tuple(candidates)
+                        )
+                valid.update(
+                    candidate for candidate in candidates
+                    if pattern.fullmatch(candidate.rstrip("<")) and check_digit(candidate) == int(characters[9])
+                )
+            if len(valid) == 1:
+                characters[:9] = next(iter(valid))
+    return "".join(characters)
+
+
 def _is_bilingual_noise(text: str) -> bool:
     if not text:
         return True
@@ -664,6 +710,8 @@ class PassportFieldExtractor(BaseFieldExtractor):
             else:
                 line1 = clean_l0
                 line2 = clean_l1
+
+            line2 = _normalize_passport_mrz_line2(line2)
 
             if detected_format == "NEW_FORMAT":
                 self._decode_new_format_mrz(line1, line2, fields)

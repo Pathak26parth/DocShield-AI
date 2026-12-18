@@ -6,8 +6,16 @@ import {
   mergeSemanticTamperSignals,
 } from '../src/services/tampering/semanticTampering.js';
 
+const mrzContext = {
+  mrzLines: {
+    value: ['P<INDDOE<<JANE<<<<<<<<<<<<<<<<<<<<<<<<<<<<', 'A123456789IND9001011F3001019<<<<<<<<<<<<<<00'],
+    confidence: 0.98,
+  },
+};
+
 test('visual and MRZ mismatch over a forensic region becomes high risk', () => {
   const result = buildSemanticTamperEvidence({
+    ...mrzContext,
     passportNumber: { value: 'AB1234567', confidence: 0.98 },
     visual_passport_number: { value: 'CD7654321', confidence: 0.97, source_text: 'CD7654321' },
   }, [
@@ -34,6 +42,7 @@ test('failed MRZ checksum alone is represented as medium semantic evidence', () 
 
 test('OCR confusions do not create a visual versus MRZ mismatch', () => {
   const result = buildSemanticTamperEvidence({
+    ...mrzContext,
     passportNumber: { value: 'O12345S8', confidence: 0.98 },
     visual_passport_number: { value: '01234558', confidence: 0.98 },
   });
@@ -43,6 +52,7 @@ test('OCR confusions do not create a visual versus MRZ mismatch', () => {
 
 test('low-confidence OCR mismatch is retained as context but not raised as tampering', () => {
   const result = buildSemanticTamperEvidence({
+    ...mrzContext,
     passportNumber: { value: 'AB1234567', confidence: 0.72 },
     visual_passport_number: { value: 'CD7654321', confidence: 0.95 },
   });
@@ -54,6 +64,7 @@ test('low-confidence OCR mismatch is retained as context but not raised as tampe
 
 test('semantic fields are computed once then enriched and deduplicated with pixel evidence', () => {
   const preflight = buildSemanticTamperEvidence({
+    ...mrzContext,
     passportNumber: { value: 'AB1234567', confidence: 0.98 },
     visual_passport_number: { value: 'CD7654321', confidence: 0.97, source_text: 'CD7654321' },
   }, [
@@ -68,4 +79,46 @@ test('semantic fields are computed once then enriched and deduplicated with pixe
   assert.equal(enriched.semanticTamperSignals[0].score, 0.75);
   assert.equal(merged.length, 1);
   assert.equal(merged[0].pixel_signal_over_field, true);
+});
+
+test('passport dates and nationality aliases that represent the same value do not mismatch', () => {
+  const result = buildSemanticTamperEvidence({
+    ...mrzContext,
+    mrz_passport_number: { value: 'AT983807', confidence: 0.98 },
+    visual_passport_number: { value: 'AT983807', confidence: 0.98 },
+    mrz_name: { value: 'PATHAK PARTH', confidence: 0.98 },
+    visual_name: { value: 'PARTH KUMAR PATHAK', confidence: 0.98 },
+    mrz_date_of_birth: { value: '2006-08-26', confidence: 0.98 },
+    visual_date_of_birth: { value: '26/08/2006', confidence: 0.98 },
+    mrz_date_of_expiry: { value: '360629', confidence: 0.98 },
+    visual_date_of_expiry: { value: '29 JUN 2036', confidence: 0.98 },
+    mrz_nationality: { value: 'IND', confidence: 0.98 },
+    visual_nationality: { value: 'INDIAN', confidence: 0.98 },
+    mrz_gender: { value: 'M', confidence: 0.98 },
+    visual_gender: { value: 'MALE', confidence: 0.98 },
+  });
+
+  assert.equal(result.semanticTamperSignals.length, 0);
+  assert.equal(result.fieldTamperRisk.every((fieldRisk) => !fieldRisk.mismatch), true);
+});
+
+test('a shared given name does not hide a conflicting passport surname', () => {
+  const result = buildSemanticTamperEvidence({
+    ...mrzContext,
+    mrz_name: { value: 'JANE DOE', confidence: 0.98 },
+    visual_name: { value: 'JANE SMITH', confidence: 0.98 },
+  });
+
+  assert.equal(result.semanticTamperSignals.some((signal) => signal.field === 'name'), true);
+  assert.equal(result.fieldTamperRisk.find((field) => field.field === 'name')?.mismatch, true);
+});
+
+test('ambiguous common field keys are not treated as visual-zone evidence', () => {
+  const result = buildSemanticTamperEvidence({
+    passportNumber: { value: 'AT983807', confidence: 0.98 },
+    passport_number: { value: 'XX000000', confidence: 0.98 },
+  });
+
+  assert.equal(result.semanticTamperSignals.length, 0);
+  assert.equal(result.fieldTamperRisk.length, 0);
 });

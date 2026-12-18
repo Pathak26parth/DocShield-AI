@@ -7,8 +7,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import pytest
 from datetime import date, timedelta
-from document_detection.ocr.extractor import ExtractedField
-from document_detection.validation.passport import PassportValidator
+from document_detection.ocr.extractor import ExtractedField, _normalize_passport_mrz_line2
+from document_detection.validation.passport import PassportValidator, _normalize_mrz_numeric_positions
 from document_detection.validation.models import CheckStatus
 from document_detection.validation.rules import RuleSet
 
@@ -96,6 +96,59 @@ def test_low_confidence_adds_warning_does_not_invalidate():
     assert len(result.warnings) > 0
     # valid should not be False due to confidence alone (if all formats correct)
     # (may still be False if date logic triggers, but warnings must be present)
+
+
+@pytest.mark.parametrize(("confusion", "digit", "offset"), [
+    ("O", "0", 2),
+    ("I", "1", 0),
+    ("S", "5", 1),
+    ("B", "8", 3),
+])
+def test_common_ocr_confusions_in_numeric_mrz_positions_do_not_fail_checksum(confusion, digit, offset):
+    def check_digit(value):
+        weights = [7, 3, 1]
+        total = 0
+        for index, character in enumerate(value):
+            if character == "<":
+                number = 0
+            elif character.isdigit():
+                number = int(character)
+            else:
+                number = ord(character) - 55
+            total += number * weights[index % 3]
+        return str(total % 10)
+
+    passport_number = "A1234567<"
+    dob = "150826"
+    expiry = "311029"
+    line2 = (
+        passport_number + check_digit(passport_number) + "IND"
+        + dob + check_digit(dob) + "M"
+        + expiry + check_digit(expiry) + "<" * 16
+    )
+    numeric_position = 13 + offset
+    assert line2[numeric_position] == digit
+    ocr_line2 = line2[:numeric_position] + confusion + line2[numeric_position + 1:]
+    fields = valid_fields()
+    fields["mrz_lines"] = f("mrz_lines", f"P<USADOE<<JOHN<<<<<<<<<<<<<<<<<<<<<<<<<<<<\n{ocr_line2}")
+
+    result = validator.validate(fields, rules)
+
+    assert result.valid is True
+    assert not any("Checksum failed" in check.message for check in result.checks)
+
+
+def test_indian_passport_number_ocr_confusion_is_resolved_by_check_digit():
+    raw_line = "E7O51023<0IND8101246M13111303<<<<<<<<<<<<<<2"
+    assert _normalize_passport_mrz_line2(raw_line).startswith("E7051023<0IND")
+    normalized_line = _normalize_mrz_numeric_positions(raw_line)
+    assert normalized_line.startswith("E7051023<0IND")
+
+    fields = valid_fields()
+    fields["mrz_lines"] = f("mrz_lines", f"P<USADOE<<JOHN<<<<<<<<<<<<<<<<<<<<<<<<<<<<\n{raw_line}")
+    result = validator.validate(fields, rules)
+    assert result.valid is True
+    assert not any("Checksum failed" in check.message for check in result.checks)
 
 def test_empty_fields_all_missing():
     result = validator.validate({}, rules)

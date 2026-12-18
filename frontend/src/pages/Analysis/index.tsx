@@ -36,6 +36,7 @@ import {
 } from '../../types';
 import { formatDateTime } from '../../lib/date';
 import { parseAndValidateMrz } from '../../lib/mrzParser';
+import { getTamperingOutcome, tamperingOutcomeLabel, tamperingOutcomeVariant } from '../../lib/tamperingOutcome';
 
 
 
@@ -258,7 +259,8 @@ export const AnalysisPage: React.FC = () => {
         category: selectedDoc?.document_type,
         checksumSha256: selectedDoc?.checksum,
         tamperingScore: tampering?.overall_tampering_score ?? selectedDoc?.tampering_score ?? 0,
-        hasTamperingDetected: tampering?.has_tampering_detected ?? selectedDoc?.has_tampering ?? false,
+        hasTamperingDetected: getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }) === 'TAMPERED',
+        tamperingOutcome: getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }),
         extractedFields: extraction?.extracted_fields || {},
         indicators: tampering?.indicators || [],
         aiFindings: findings,
@@ -450,8 +452,12 @@ export const AnalysisPage: React.FC = () => {
                     <span className="text-[10px] uppercase font-bold text-[var(--text-3)]">
                       Integrity Baseline
                     </span>
-                    <Badge variant={tampering?.has_tampering_detected ? 'threat' : 'safe'} size="sm" dot>
-                      {tampering?.has_tampering_detected ? '🚨 Tampering Detected' : '✓ Authentic Baseline'}
+                    <Badge
+                      variant={tamperingOutcomeVariant(getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }))}
+                      size="sm"
+                      dot
+                    >
+                      {tamperingOutcomeLabel(getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }))}
                     </Badge>
                   </div>
 
@@ -659,8 +665,12 @@ export const AnalysisPage: React.FC = () => {
                         Multi-Spectral Boundary &amp; Splicing Analysis
                       </span>
                       <div className="flex items-center gap-2">
-                        <Badge variant={tampering?.has_tampering_detected ? 'threat' : 'safe'} size="sm" dot>
-                          Tampering Risk: {tampering?.overall_tampering_score ? `${(tampering.overall_tampering_score * 100).toFixed(1)}%` : '0%'}
+                        <Badge
+                          variant={tamperingOutcomeVariant(getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }))}
+                          size="sm"
+                          dot
+                        >
+                          {tamperingOutcomeLabel(getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }))}: {tampering?.overall_tampering_score ? `${(tampering.overall_tampering_score * 100).toFixed(1)}%` : '0%'}
                         </Badge>
                       </div>
                     </div>
@@ -792,9 +802,13 @@ export const AnalysisPage: React.FC = () => {
                     )}
 
                     <div className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] text-[11px] text-[var(--text-2)] leading-relaxed">
-                      {tampering?.has_tampering_detected ? (
+                      {getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }) === 'TAMPERED' ? (
                         <span className="text-red-400">
-                          🚨 Potential forensic discontinuity detected: Anomalous compression markers, copy-move splicing, or font boundary inconsistency flagged by neural forensic weights.
+                          🚨 Confirmed tampering: calibrated forensic evidence exceeded the configured tampered decision threshold.
+                        </span>
+                      ) : getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }) !== 'GENUINE' ? (
+                        <span className="text-amber-300">
+                          {tamperingOutcomeLabel(getTamperingOutcome(tampering || { has_tampering_detected: selectedDoc?.has_tampering }))}: forensic signals require manual review; this is not a confirmed tampering result.
                         </span>
                       ) : (
                         <span className="text-emerald-400">

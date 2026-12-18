@@ -44,11 +44,112 @@ const hasHighOcrConfidence = (field) => {
 };
 
 const canonicalize = (value, field) => {
-  let text = String(value || '').toUpperCase().replace(/</g, ' ');
+  let text = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/</g, ' ');
   if (field === 'gender') text = text.trim().slice(0, 1);
   text = [...text].map((char) => SEMANTIC_OCR_CONFUSIONS[char] || char).join('');
   const tokens = text.match(/[A-Z0-9]+/g) || [];
   return field === 'name' ? tokens.sort().join('') : tokens.join('');
+};
+
+const nameTokens = (value) => {
+  const text = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/</g, ' ');
+  return new Set([...text]
+    .map((character) => SEMANTIC_OCR_CONFUSIONS[character] || character)
+    .join('')
+    .match(/[A-Z0-9]+/g)
+    ?.filter((token) => token.length > 1) || []);
+};
+
+const validIsoDate = (year, month, day) => {
+  const y = Number(year); const m = Number(month); const d = Number(day);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d) || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(y, m - 1, d);
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+};
+
+const dateCandidates = (value) => {
+  const text = [...String(value || '').trim().toUpperCase()]
+    .map((character) => SEMANTIC_OCR_CONFUSIONS[character] || character)
+    .join('');
+  let match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (match) {
+    const iso = validIsoDate(match[1], match[2], match[3]);
+    return iso ? new Set([iso]) : new Set();
+  }
+
+  match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (match) {
+    const iso = validIsoDate(match[3], match[2], match[1]);
+    return iso ? new Set([iso]) : new Set();
+  }
+
+  match = text.match(/^(\d{1,2})[\s-]([A-Z]{3})[\s-](\d{4})$/);
+  if (match) {
+    const month = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 }[match[2]];
+    const iso = month ? validIsoDate(match[3], month, match[1]) : null;
+    return iso ? new Set([iso]) : new Set();
+  }
+
+  if (/^\d{6}$/.test(text)) {
+    const yy = Number(text.slice(0, 2));
+    const month = Number(text.slice(2, 4));
+    const day = Number(text.slice(4, 6));
+    return new Set([1900 + yy, 2000 + yy]
+      .map((year) => validIsoDate(year, month, day))
+      .filter(Boolean));
+  }
+
+  if (/^\d{8}$/.test(text)) {
+    const isoLike = Number(text.slice(0, 4)) >= 1900 && Number(text.slice(0, 4)) <= 2099
+      ? validIsoDate(text.slice(0, 4), text.slice(4, 6), text.slice(6, 8))
+      : validIsoDate(text.slice(4, 8), text.slice(2, 4), text.slice(0, 2));
+    return isoLike ? new Set([isoLike]) : new Set();
+  }
+  return new Set();
+};
+
+const datesMatch = (left, right) => {
+  const first = dateCandidates(left);
+  const second = dateCandidates(right);
+  if (!first.size || !second.size) return null;
+  return [...first].some((date) => second.has(date));
+};
+
+const normalizedNationality = (value) => {
+  const raw = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const aliases = {
+    IND: 'IND', INDIAN: 'IND', INDIA: 'IND',
+    USA: 'USA', US: 'USA', UNITEDSTATES: 'USA', AMERICAN: 'USA',
+    GBR: 'GBR', UK: 'GBR', UNITEDKINGDOM: 'GBR', BRITISH: 'GBR',
+    CAN: 'CAN', CANADA: 'CAN', CANADIAN: 'CAN',
+    AUS: 'AUS', AUSTRALIA: 'AUS', AUSTRALIAN: 'AUS',
+    NZL: 'NZL', NEWZEALAND: 'NZL', NEWZEALANDER: 'NZL',
+  };
+  const text = canonicalize(raw, 'text');
+  return aliases[raw] || aliases[text] || text;
+};
+
+const valuesMatch = (left, right, field) => {
+  if (field === 'date_of_birth' || field === 'date_of_expiry') return datesMatch(left, right);
+  if (field === 'nationality') return normalizedNationality(left) === normalizedNationality(right);
+  if (field === 'name') {
+    const leftTokens = nameTokens(left);
+    const rightTokens = nameTokens(right);
+    if (!leftTokens.size || !rightTokens.size) return null;
+    // MRZ names may omit middle names or use a different order. Treat a
+    // subset as consistent, but do not let one shared given name hide a
+    // conflicting surname or other token when both sides contain extra data.
+    const leftIsSubset = [...leftTokens].every((token) => rightTokens.has(token));
+    const rightIsSubset = [...rightTokens].every((token) => leftTokens.has(token));
+    return leftIsSubset || rightIsSubset;
+  }
+  const normalizedLeft = canonicalize(left, field);
+  const normalizedRight = canonicalize(right, field);
+  if (Math.min(normalizedLeft.length, normalizedRight.length) < SEMANTIC_MIN_COMPARABLE_LENGTH) return null;
+  return normalizedDistance(normalizedLeft, normalizedRight) <= SEMANTIC_MISMATCH_DISTANCE_THRESHOLD;
 };
 
 const normalizedDistance = (left, right) => {
@@ -153,14 +254,17 @@ export function buildSemanticTamperEvidence(fields = {}, ocrRegions = [], forens
     const mrzValue = mrzField?.value;
     const visualValue = visualField?.value;
     if (!mrzValue || !visualValue) continue;
+    const hasExplicitMrzValue = pair.mrz.some((key) => key.startsWith('mrz_') && fieldOf(fields, [key]));
+    if (!hasExplicitMrzValue && mrzLinesFrom(fields).length < 2) continue;
     const normalizedMrz = canonicalize(mrzValue, pair.field);
     const normalizedVisual = canonicalize(visualValue, pair.field);
-    if (Math.min(normalizedMrz.length, normalizedVisual.length) < SEMANTIC_MIN_COMPARABLE_LENGTH) continue;
+    if (pair.field !== 'name' && pair.field !== 'date_of_birth' && pair.field !== 'date_of_expiry' && pair.field !== 'nationality'
+      && Math.min(normalizedMrz.length, normalizedVisual.length) < SEMANTIC_MIN_COMPARABLE_LENGTH) continue;
     const mrzConfidence = confidenceOf(mrzField);
     const visualConfidence = confidenceOf(visualField);
     const confidenceSufficient = hasHighOcrConfidence(mrzField) && hasHighOcrConfidence(visualField);
-    const mismatch = confidenceSufficient
-      && normalizedDistance(normalizedMrz, normalizedVisual) > SEMANTIC_MISMATCH_DISTANCE_THRESHOLD;
+    const matches = valuesMatch(mrzValue, visualValue, pair.field);
+    const mismatch = confidenceSufficient && matches === false;
     const visualKey = pair.visual.find((key) => fields[key]);
     const box = fieldBox(fields[visualKey], visualValue, ocrRegions);
     const pixelSignal = (forensicRegions || []).some((region) => overlaps(box, region));

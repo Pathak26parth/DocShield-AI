@@ -7,6 +7,11 @@
       "role": "informational_only",
       "reason": "In the source-grouped synthetic smoke validation slice, this detector fired on a clean portrait fixture and on none of the generated tampered variants. It is excluded from fusion pending real-document validation.",
       "input_classes": {}
+    },
+    "double_jpeg": {
+      "role": "supporting_only",
+      "reason": "A double-JPEG signature can result from ordinary scan or upload re-encoding. Keep its score and regions for explanation, but do not let it alone trigger attack escalation. The small synthetic held-out ablation showed no measured detection contribution; validate on real passport scans before changing this role.",
+      "input_classes": {}
     }
   },
   "decision_thresholds": {},

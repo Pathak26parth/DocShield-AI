@@ -25,6 +25,7 @@ import { screeningApi } from '../../lib/api/screening.api';
 import { tamperingApi } from '../../lib/api/tampering.api';
 import { faceVerificationApi } from '../../lib/api/faceVerification.api';
 import { riskApi } from '../../lib/api/risk.api';
+import { getTamperingOutcome, tamperingOutcomeLabel, tamperingOutcomeVariant } from '../../lib/tamperingOutcome';
 import {
   DocType,
   DocumentExtraction,
@@ -286,19 +287,24 @@ export const ScannerPage: React.FC = () => {
       addLog(`→ Running Module 3: Tampering Forensics (Photo substitution, text manipulation, stamp seals)...`);
       await new Promise((r) => setTimeout(r, 500));
 
-      const isTampered = Boolean(tampStage?.result?.has_tampering_detected || ['HIGH', 'CRITICAL'].includes(tampStage?.result?.analysis_metadata?.riskLevel || ''));
-      if (tampStage && tampStage.status === 'passed' && !isTampered) {
+      const tamperingOutcome = getTamperingOutcome(tampStage?.result);
+      if (tampStage && tampStage.status === 'passed' && tamperingOutcome === 'GENUINE') {
         addLog(`✓ Module 3 (Tampering Forensics) Passed. Tampering Score: ${Math.round((tampStage.result?.overall_tampering_score || 0) * 100)}% (${tampStage.result?.analysis_metadata?.riskLevel || 'LOW'})`);
       } else {
         const tampScorePercent = Math.round((tampStage?.result?.overall_tampering_score ?? 0.8) * 100);
         const anomalyCount = tampStage?.result?.indicators?.length ?? 0;
-        const failReason = isTampered
-          ? `Tampering detected (Score: ${tampScorePercent}%, ${anomalyCount} Anomalies, Risk: ${tampStage?.result?.analysis_metadata?.riskLevel || 'HIGH'})`
-          : (tampStage?.reason || 'Tampering detected in document substrate.');
-        addLog(`✗ Module 3 (Tampering Forensics) Failed: ${failReason}`);
+        const failReason = tamperingOutcome === 'TAMPERED'
+          ? `Confirmed tampering (Score: ${tampScorePercent}%, ${anomalyCount} Anomalies, Risk: ${tampStage?.result?.analysis_metadata?.riskLevel || 'HIGH'})`
+          : tamperingOutcome === 'SUSPICIOUS'
+            ? `Forensic signals require manual review (${anomalyCount} indicators, score: ${tampScorePercent}%).`
+            : 'Image quality is insufficient to judge; retake or review manually.';
+        addLog(tamperingOutcome === 'TAMPERED'
+          ? `✗ Module 3 (Tampering Forensics): ${failReason}`
+          : `! Module 3 (Tampering Forensics) requires review: ${failReason}`);
       }
 
-      const allPassed = docStage?.status === 'passed' && valStage?.status === 'passed' && (tampStage?.status === 'passed' && !isTampered);
+      const allPassed = docStage?.status === 'passed' && valStage?.status === 'passed'
+        && tampStage?.status === 'passed' && tamperingOutcome === 'GENUINE';
 
       if (allPassed) {
         setPhase('ready_for_biometrics');
@@ -317,20 +323,26 @@ export const ScannerPage: React.FC = () => {
           ? (docStage?.reason || 'Document category format mismatch.')
           : valStage?.status === 'failed'
           ? (valStage?.reason || 'Document failed format standards.')
-          : (isTampered && tampStage?.reason)
-          ? tampStage.reason
+          : tamperingOutcome === 'TAMPERED'
+          ? 'Confirmed tampering was detected in the document.'
+          : tamperingOutcome === 'SUSPICIOUS'
+          ? 'Tampering signals are suspicious; manual review is required before acceptance.'
+          : tamperingOutcome === 'INCONCLUSIVE'
+          ? 'Image quality is too low to judge; retake or review manually.'
           : 'Document failed verification integrity checks.';
 
         setError(failReason);
         setPhase('complete');
         addLog(`=======================================================`);
-        addLog(`[PIPELINE] ⛔ VERIFICATION REJECTED: Clearance Refused.`);
+        addLog(tamperingOutcome === 'TAMPERED'
+          ? `[PIPELINE] ⛔ TAMPERED: Clearance Refused.`
+          : `[PIPELINE] ! REVIEW REQUIRED: Clearance is pending manual review.`);
         addLog(`[REASON] ${failReason}`);
         addLog(`Module 4 Biometrics: BLOCKED (Document Failed Integrity / Category Validation)`);
 
         if (isMismatch || docStage?.status === 'failed' || valStage?.status === 'failed') {
           setActiveTab('validation');
-        } else if (isTampered) {
+        } else if (tamperingOutcome !== 'GENUINE') {
           setActiveTab('tampering');
         }
       }
@@ -381,7 +393,8 @@ export const ScannerPage: React.FC = () => {
     
     const factors = pipelineResult.screening?.factors || [];
     const tamperingStage = pipelineResult.stages?.tampering?.result || pipelineResult.tampering;
-    const isTampered = Boolean(tamperingStage?.has_tampering_detected || ['HIGH', 'CRITICAL'].includes(tamperingStage?.analysis_metadata?.riskLevel || ''));
+    const tamperingOutcome = getTamperingOutcome(tamperingStage);
+    const isTampered = tamperingOutcome === 'TAMPERED';
     const hasMrzTamperSignal = tamperingStage?.indicators?.some((i: any) => 
       i.category === 'TEXT_ALTERATION' || i.category === 'CONTENT_ALTERATION' || String(i.description || '').toLowerCase().includes('mrz') || String(i.description || '').toLowerCase().includes('void')
     );
@@ -483,13 +496,15 @@ export const ScannerPage: React.FC = () => {
     if (!pipelineResult) return { label: 'NOT TESTED', variant: 'warning' as const };
     const tamperingStage = pipelineResult.stages?.tampering?.result || pipelineResult.tampering;
     if (!tamperingStage) return { label: 'NOT TESTED', variant: 'warning' as const };
-    const isTampered = Boolean(tamperingStage.has_tampering_detected || ['HIGH', 'CRITICAL'].includes(tamperingStage.analysis_metadata?.riskLevel || ''));
+    const outcome = getTamperingOutcome(tamperingStage);
     const scorePct = ((tamperingStage.overall_tampering_score ?? 0) * 100).toFixed(0);
-    if (isTampered) {
+    if (outcome === 'TAMPERED') {
       const topCat = tamperingStage.indicators?.[0]?.category?.replace(/_/g, ' ') || 'ALTERATION / OVERPAINT';
       return { label: `TAMPERED (${topCat})`, variant: 'threat' as const };
     }
-    return { label: `AUTHENTIC (${100 - parseInt(scorePct, 10)}% CONF)`, variant: 'safe' as const };
+    if (outcome === 'SUSPICIOUS') return { label: 'SUSPICIOUS — REVIEW', variant: 'warning' as const };
+    if (outcome === 'INCONCLUSIVE') return { label: 'INCONCLUSIVE — RETAKE / REVIEW', variant: 'warning' as const };
+    return { label: `GENUINE (${100 - parseInt(scorePct, 10)}% CONF)`, variant: 'safe' as const };
   };
 
   const getWatchlistStatus = () => {
@@ -1378,13 +1393,15 @@ export const ScannerPage: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-2">
                         <Badge
-                          variant={tampering?.analysis_metadata?.forensicStatus === 'UNRELIABLE' ? 'warning' : tampering?.has_tampering_detected ? 'threat' : 'safe'}
+                          variant={tamperingOutcomeVariant(getTamperingOutcome(tampering))}
                           size="sm"
                           dot
                         >
-                          {tampering?.analysis_metadata?.forensicStatus === 'UNRELIABLE'
-                            ? '⚠ REVIEW REQUIRED · UNRELIABLE IMAGE'
-                            : tampering?.has_tampering_detected ? '🚨 TAMPERED DETECTED' : '✓ NOT TAMPERED'}
+                          {getTamperingOutcome(tampering) === 'INCONCLUSIVE'
+                            ? '⚠ INCONCLUSIVE · RETAKE OR REVIEW'
+                            : getTamperingOutcome(tampering) === 'TAMPERED'
+                              ? '🚨 TAMPERED CONFIRMED'
+                              : tamperingOutcomeLabel(getTamperingOutcome(tampering))}
                         </Badge>
                         <Badge
                           variant={

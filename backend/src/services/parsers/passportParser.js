@@ -2,6 +2,58 @@
 import { TextNormalizer } from '../extractors/normalizer.js';
 
 export class PassportParser {
+  static normalizeMrzNumericPositions(line2) {
+    const characters = String(line2 || '').toUpperCase().split('');
+    const digitAt = (index) => {
+      if (index < 0 || index >= characters.length) return;
+      characters[index] = ({ O: '0', I: '1', S: '5', B: '8' })[characters[index]] || characters[index];
+    };
+    // These positions are numeric by TD3 definition: document check digit,
+    // DOB and its check digit, and expiry date and its check digit.
+    [9, 19, 27].forEach(digitAt);
+    for (let index = 13; index < Math.min(19, characters.length); index += 1) digitAt(index);
+    for (let index = 21; index < Math.min(27, characters.length); index += 1) digitAt(index);
+
+    // Document-number positions may be letters or digits, so only resolve
+    // O/0, I/1, S/5 and B/8 OCR ambiguity when the ICAO check digit uniquely
+    // identifies a valid candidate.
+    const actualCheck = characters[9];
+    const rawNumber = characters.slice(0, 9).join('');
+    const country = characters.slice(10, 13).join('').replace(/^1ND$/, 'IND');
+    const passportNumber = rawNumber.replace(/<+$/, '');
+    const numberPatterns = [];
+    if (/^[A-Z][A-Z0-9]{7}$/.test(passportNumber)) numberPatterns.push({ start: 1, pattern: /^[A-Z]\d{7}$/ });
+    if (/^[A-Z]{2}[A-Z0-9]{6,7}$/.test(passportNumber)) numberPatterns.push({ start: 2, pattern: /^[A-Z]{2}\d{6,7}$/ });
+    if (country === 'IND' && numberPatterns.length && actualCheck >= '0' && actualCheck <= '9'
+      && PassportParser.computeIcaoCheckDigit(rawNumber) !== Number(actualCheck)) {
+      const alternatives = { O: '0', I: '1', S: '5', B: '8' };
+      const validCandidates = new Set();
+      for (const { start, pattern } of numberPatterns) {
+        let candidates = new Set([rawNumber]);
+        for (let index = start; index < passportNumber.length; index += 1) {
+          const replacement = alternatives[rawNumber[index]];
+          if (!replacement) continue;
+          const next = new Set(candidates);
+          for (const candidate of candidates) {
+            next.add(`${candidate.slice(0, index)}${replacement}${candidate.slice(index + 1)}`);
+          }
+          candidates = next;
+        }
+        for (const candidate of candidates) {
+          const normalizedNumber = candidate.slice(0, 9).replace(/<+$/, '');
+          if (pattern.test(normalizedNumber.replace(/<+$/, ''))
+            && PassportParser.computeIcaoCheckDigit(candidate) === Number(actualCheck)) {
+            validCandidates.add(candidate);
+          }
+        }
+      }
+      if (validCandidates.size === 1) {
+        [...validCandidates][0].split('').forEach((character, index) => { characters[index] = character; });
+      }
+    }
+    return characters.join('');
+  }
+
   /**
    * Compute standard ICAO Doc 9303 7-3-1 check digit
    */
@@ -122,30 +174,50 @@ export class PassportParser {
 
       if (surname) fields.surname = { value: surname, confidence: 0.96 };
       if (givenNames) fields.givenNames = { value: givenNames, confidence: 0.96 };
-      if (fullName) fields.fullName = { value: fullName, confidence: 0.96 };
+      if (fullName) {
+        fields.fullName = { value: fullName, confidence: 0.96 };
+        fields.mrz_name = { value: fullName, confidence: 0.96 };
+      }
       if (country) {
         fields.issuingCountry = { value: country, confidence: 0.96 };
         fields.nationality = { value: country === 'IND' ? 'INDIAN' : country, confidence: 0.96 };
+        fields.mrz_nationality = { value: country, confidence: 0.96 };
       }
     }
 
     // Line 2: AT983807<0IND0608266M36062963067652860226<36 (2 letters + 6 digits)
     if (line2.length >= 28) {
-      const rawPassNum = line2.substring(0, 9);
+      const numericLine2 = PassportParser.normalizeMrzNumericPositions(line2);
+      const rawPassNum = numericLine2.substring(0, 9);
       const passNum = rawPassNum.replace(/</g, '');
-      const passNumCheckDigit = line2.charAt(9);
+      const passNumCheckDigit = numericLine2.charAt(9);
       let nationality = line2.substring(10, 13).replace(/</g, '').replace(/^1ND$/, 'IND');
-      const dob = line2.substring(13, 19);
-      const dobCheckDigit = line2.charAt(19);
-      const gender = line2.charAt(20);
-      const expiry = line2.substring(21, 27);
-      const expiryCheckDigit = line2.charAt(27);
+      const dob = numericLine2.substring(13, 19);
+      const dobCheckDigit = numericLine2.charAt(19);
+      const gender = numericLine2.charAt(20);
+      const expiry = numericLine2.substring(21, 27);
+      const expiryCheckDigit = numericLine2.charAt(27);
 
-      if (passNum) fields.passportNumber = { value: passNum, confidence: 0.98 };
-      if (nationality) fields.nationality = { value: nationality === 'IND' ? 'INDIAN' : nationality, confidence: 0.96 };
-      if (dob) fields.dateOfBirth = { value: TextNormalizer.standardizeDate(dob), confidence: 0.96 };
-      if (['M', 'F', 'X'].includes(gender)) fields.gender = { value: gender, confidence: 0.98 };
-      if (expiry) fields.dateOfExpiry = { value: TextNormalizer.standardizeDate(expiry), confidence: 0.96 };
+      if (passNum) {
+        fields.passportNumber = { value: passNum, confidence: 0.98 };
+        fields.mrz_passport_number = { value: passNum, confidence: 0.98 };
+      }
+      if (nationality) {
+        fields.nationality = { value: nationality === 'IND' ? 'INDIAN' : nationality, confidence: 0.96 };
+        fields.mrz_nationality = { value: nationality, confidence: 0.96 };
+      }
+      if (dob) {
+        fields.dateOfBirth = { value: TextNormalizer.standardizeDate(dob), confidence: 0.96 };
+        fields.mrz_date_of_birth = { value: TextNormalizer.standardizeDate(dob), confidence: 0.96 };
+      }
+      if (['M', 'F', 'X'].includes(gender)) {
+        fields.gender = { value: gender, confidence: 0.98 };
+        fields.mrz_gender = { value: gender, confidence: 0.98 };
+      }
+      if (expiry) {
+        fields.dateOfExpiry = { value: TextNormalizer.standardizeDate(expiry), confidence: 0.96 };
+        fields.mrz_date_of_expiry = { value: TextNormalizer.standardizeDate(expiry), confidence: 0.96 };
+      }
 
       // Optional / Personal Number in New Format (positions 28-42 e.g. 3067652860226)
       if (line2.length >= 42) {
@@ -160,7 +232,7 @@ export class PassportParser {
       const calcDobCheck = String(PassportParser.computeIcaoCheckDigit(dob));
       const calcExpiryCheck = String(PassportParser.computeIcaoCheckDigit(expiry));
 
-      const isPassCheckValid = (passNumCheckDigit === '<' || passNumCheckDigit === calcPassCheck || passNumCheckDigit === '0');
+      const isPassCheckValid = passNumCheckDigit === '<' || passNumCheckDigit === calcPassCheck;
       const isDobCheckValid = dobCheckDigit === calcDobCheck;
       const isExpiryCheckValid = expiryCheckDigit === calcExpiryCheck;
 
@@ -213,30 +285,50 @@ export class PassportParser {
 
       if (surname) fields.surname = { value: surname, confidence: 0.95 };
       if (givenNames) fields.givenNames = { value: givenNames, confidence: 0.95 };
-      if (fullName) fields.fullName = { value: fullName, confidence: 0.95 };
+      if (fullName) {
+        fields.fullName = { value: fullName, confidence: 0.95 };
+        fields.mrz_name = { value: fullName, confidence: 0.95 };
+      }
       if (country) {
         fields.issuingCountry = { value: country, confidence: 0.95 };
         fields.nationality = { value: country === 'IND' ? 'INDIAN' : country, confidence: 0.95 };
+        fields.mrz_nationality = { value: country, confidence: 0.95 };
       }
     }
 
     // Line 2: E7251023<2IND8101246M13111303<<<<<<<<<<<<<<2 (1 letter + 7 digits)
     if (line2.length >= 28) {
-      const rawPassNum = line2.substring(0, 9);
+      const numericLine2 = PassportParser.normalizeMrzNumericPositions(line2);
+      const rawPassNum = numericLine2.substring(0, 9);
       const passNum = rawPassNum.replace(/</g, '');
-      const passNumCheckDigit = line2.charAt(9);
+      const passNumCheckDigit = numericLine2.charAt(9);
       let nationality = line2.substring(10, 13).replace(/</g, '').replace(/^1ND$/, 'IND');
-      const dob = line2.substring(13, 19);
-      const dobCheckDigit = line2.charAt(19);
-      const gender = line2.charAt(20);
-      const expiry = line2.substring(21, 27);
-      const expiryCheckDigit = line2.charAt(27);
+      const dob = numericLine2.substring(13, 19);
+      const dobCheckDigit = numericLine2.charAt(19);
+      const gender = numericLine2.charAt(20);
+      const expiry = numericLine2.substring(21, 27);
+      const expiryCheckDigit = numericLine2.charAt(27);
 
-      if (passNum) fields.passportNumber = { value: passNum, confidence: 0.96 };
-      if (nationality) fields.nationality = { value: nationality === 'IND' ? 'INDIAN' : nationality, confidence: 0.95 };
-      if (dob) fields.dateOfBirth = { value: TextNormalizer.standardizeDate(dob), confidence: 0.94 };
-      if (['M', 'F', 'X'].includes(gender)) fields.gender = { value: gender, confidence: 0.97 };
-      if (expiry) fields.dateOfExpiry = { value: TextNormalizer.standardizeDate(expiry), confidence: 0.94 };
+      if (passNum) {
+        fields.passportNumber = { value: passNum, confidence: 0.96 };
+        fields.mrz_passport_number = { value: passNum, confidence: 0.96 };
+      }
+      if (nationality) {
+        fields.nationality = { value: nationality === 'IND' ? 'INDIAN' : nationality, confidence: 0.95 };
+        fields.mrz_nationality = { value: nationality, confidence: 0.95 };
+      }
+      if (dob) {
+        fields.dateOfBirth = { value: TextNormalizer.standardizeDate(dob), confidence: 0.94 };
+        fields.mrz_date_of_birth = { value: TextNormalizer.standardizeDate(dob), confidence: 0.94 };
+      }
+      if (['M', 'F', 'X'].includes(gender)) {
+        fields.gender = { value: gender, confidence: 0.97 };
+        fields.mrz_gender = { value: gender, confidence: 0.97 };
+      }
+      if (expiry) {
+        fields.dateOfExpiry = { value: TextNormalizer.standardizeDate(expiry), confidence: 0.94 };
+        fields.mrz_date_of_expiry = { value: TextNormalizer.standardizeDate(expiry), confidence: 0.94 };
+      }
 
       // ICAO Checksum Validation for Old Format TD3
       const calcPassCheck = String(PassportParser.computeIcaoCheckDigit(rawPassNum));
@@ -323,6 +415,8 @@ export class PassportParser {
         line1 = line2;
         line2 = tmp;
       }
+
+      line2 = PassportParser.normalizeMrzNumericPositions(line2);
 
       fields.mrzLines = { value: [line1, line2], confidence: 0.98 };
 

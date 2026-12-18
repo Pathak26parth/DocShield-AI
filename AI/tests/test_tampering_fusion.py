@@ -193,10 +193,24 @@ def test_detector_unavailable_fusion_continues():
 
 
 def test_single_strong_attack_signal_reaches_medium():
-    signals = _signals(content_alteration=_signal("content_alteration", 0.60))
+    signals = _signals(splicing=_signal("splicing", 0.60))
     result = fuse(signals, localised_regions=[])
     assert result.overall_level in ("MEDIUM", "HIGH", "CRITICAL")
     assert any("single strong detector hit" in item.lower() for item in result.explanations)
+
+
+def test_double_jpeg_alone_does_not_trigger_attack_escalation():
+    # Ordinary image re-encoding can produce grid-offset evidence. Keep the
+    # detector score for explanation, but require another attack signal before
+    # raising the result to MEDIUM.
+    raw_region = _region(120, 80, 90, 40, score=0.90, source="double_jpeg")
+    localized_region = _region(120, 80, 90, 40, score=0.90, source="double_jpeg")
+    signals = _signals(double_jpeg=_signal("double_jpeg", 0.90, regions=[raw_region]))
+    result = fuse(signals, localised_regions=[localized_region])
+
+    assert result.overall_score < 35
+    assert result.overall_level == "LOW"
+    assert not any("single strong detector hit" in item.lower() for item in result.explanations)
 
 
 def test_single_high_ela_or_text_hit_does_not_create_critical_floor():
@@ -239,8 +253,8 @@ def test_two_moderate_attack_scores_without_regions_stay_below_high():
 
 
 def test_one_high_confidence_region_is_strong():
-    region = _region(100, 100, 50, 50, score=0.82, source="content_alteration")
-    signals = _signals(content_alteration=_signal("content_alteration", 0.82, regions=[region]))
+    region = _region(100, 100, 50, 50, score=0.82, source="splicing")
+    signals = _signals(splicing=_signal("splicing", 0.82, regions=[region]))
     result = fuse(signals, [region])
     assert result.fused_regions[0].evidence_strength == "STRONG"
 

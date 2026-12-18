@@ -39,6 +39,7 @@ from image_tampering.fusion.config import (
     SAFETY_ELA_NOISE_SCORE_FLOOR,
     STAMP_SINGLE_SIGNAL_ESCALATION_SCORE,
 )
+from image_tampering.calibration.loader import supporting_only_detectors
 
 
 # ── Region bonus ──────────────────────────────────────────────────────────────
@@ -59,10 +60,14 @@ def compute_region_bonus_score(fused_regions: list) -> int:
     moderate_count = sum(1 for r in fused_regions if r.evidence_strength == "MODERATE")
 
     # Collect all per-region signal scores for the floor calculation
+    supporting_only = supporting_only_detectors()
     all_sig_scores: list[int] = []
     for r in fused_regions:
         if r.signal_scores:
-            all_sig_scores.extend(r.signal_scores.values())
+            all_sig_scores.extend(
+                score for signal, score in r.signal_scores.items()
+                if signal.lower() not in supporting_only
+            )
     max_sig = max(all_sig_scores) if all_sig_scores else 0
 
     score  = min(strong_count   * REGION_BONUS_PER_STRONG,   60)
@@ -73,6 +78,10 @@ def compute_region_bonus_score(fused_regions: list) -> int:
 
 
 # ── Main weighted score ───────────────────────────────────────────────────────
+
+def _active_attack_signal_keys() -> tuple[str, ...]:
+    supporting_only = supporting_only_detectors()
+    return tuple(key for key in ATTACK_SIGNAL_KEYS if key not in supporting_only)
 
 def compute_overall_score(
     normalised_scores: dict[str, Optional[int]],
@@ -105,13 +114,14 @@ def compute_overall_score(
     # A single detector can establish a MEDIUM review signal, but it cannot
     # declare a document HIGH/CRITICAL by itself. Stronger decisions require
     # independent corroboration or a high-confidence localized region.
+    attack_signal_keys = _active_attack_signal_keys()
     attack_scores = [
         normalised_scores.get(key)
-        for key in ATTACK_SIGNAL_KEYS
+        for key in attack_signal_keys
         if normalised_scores.get(key) is not None
     ]
     moderate_attack_keys = [
-        key for key in ATTACK_SIGNAL_KEYS
+        key for key in attack_signal_keys
         if (normalised_scores.get(key) or 0) >= MODERATE_SIGNAL_THRESHOLD
     ]
     localized_attack_keys = {
@@ -144,18 +154,25 @@ def compute_overall_score(
 
     if score == 0.0:
         # Include every available detector. The maximum-aware floor prevents a
-        # single useful detector from disappearing inside the weighted mean.
+        # single useful attack detector from disappearing inside the weighted
+        # mean. Supporting-only signals contribute their calibrated weight, but
+        # cannot dominate the max-aware floor by themselves.
+        supporting_only = supporting_only_detectors()
         detector_keys = [key for key in normalised_scores if key != "recapture"]
         avail_keys = [k for k in detector_keys if normalised_scores.get(k) is not None]
         total_w = sum(weights.get(k, 0.15) for k in avail_keys)
         w_sum = sum(weights.get(k, 0.15) * (normalised_scores.get(k) or 0) for k in avail_keys)
         w_avg = w_sum / total_w if total_w > 0 else 0.0
-        strongest_signal = max((normalised_scores.get(k) or 0 for k in avail_keys), default=0)
+        strongest_signal = max(
+            (normalised_scores.get(k) or 0 for k in avail_keys if k not in supporting_only),
+            default=0,
+        )
         max_aware = max(w_avg, strongest_signal * MAX_AWARE_SIGNAL_FRACTION)
 
-        attack_scores = [normalised_scores.get(k) for k in ATTACK_SIGNAL_KEYS if normalised_scores.get(k) is not None]
+        attack_signal_keys = _active_attack_signal_keys()
+        attack_scores = [normalised_scores.get(k) for k in attack_signal_keys if normalised_scores.get(k) is not None]
         moderate_keys = [
-            key for key in ATTACK_SIGNAL_KEYS
+            key for key in attack_signal_keys
             if (normalised_scores.get(key) or 0) >= MODERATE_SIGNAL_THRESHOLD
         ]
         localized_keys = {
@@ -186,7 +203,7 @@ def compute_overall_score(
 
 def escalation_reasons(normalised_scores: dict[str, Optional[int]]) -> list[str]:
     """Describe score-floor rules applied to attack-oriented detectors."""
-    values = [normalised_scores.get(key) for key in ATTACK_SIGNAL_KEYS]
+    values = [normalised_scores.get(key) for key in _active_attack_signal_keys()]
     values = [value for value in values if value is not None]
     moderate_count = sum(value >= MODERATE_SIGNAL_THRESHOLD for value in values)
     fired = []

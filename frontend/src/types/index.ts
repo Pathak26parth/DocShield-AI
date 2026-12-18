@@ -420,6 +420,7 @@ export interface TamperingAnalysis {
   status: string;
   overall_tampering_score: number;
   has_tampering_detected: boolean;
+  outcome?: 'GENUINE' | 'SUSPICIOUS' | 'TAMPERED' | 'INCONCLUSIVE';
   analysis_metadata: {
     analyzedAt?: string;
     durationMs?: number;

@@ -77,6 +77,27 @@ export class DocumentStageService {
           .sort((left, right) => domainFieldQuality(right) - domainFieldQuality(left))[0] || VisaParser.parse(rawText);
       }
 
+      const pythonFields = result.extracted_fields || {};
+      const parserMrzLines = mrzLinesOf(extraDomainFields.mrzLines);
+      const pythonMrzField = pythonFields.mrz_lines || pythonFields.mrzLines;
+      const pythonMrzLines = mrzLinesOf(pythonMrzField);
+      const useParserMrz = parserMrzLines.length >= 2 || pythonMrzLines.length < 2;
+      const selectedMrzLines = useParserMrz ? parserMrzLines : pythonMrzLines;
+      const selectedMrzField = {
+        value: selectedMrzLines,
+        confidence: useParserMrz
+          ? (extraDomainFields.mrzLines?.confidence ?? 0)
+          : (pythonMrzField?.confidence ?? 0.98),
+      };
+      const parserMrzValidation = extraDomainFields.mrzValidation?.value ?? extraDomainFields.mrzValidation;
+      const pythonMrzValidationField = pythonFields.mrzValidation || pythonFields.mrz_validation;
+      const pythonMrzValidation = pythonMrzValidationField?.value ?? pythonMrzValidationField;
+      const selectedMrzValidation = parserMrzLines.length >= 2 && typeof parserMrzValidation?.isValid === 'boolean'
+        ? extraDomainFields.mrzValidation
+        : typeof pythonMrzValidation?.isValid === 'boolean'
+          ? pythonMrzValidationField
+          : undefined;
+
       // 3. Persist extraction record to DB so downstream services can access it
       await extractionRepository.create({
         id: crypto.randomUUID(),
@@ -90,10 +111,10 @@ export class DocumentStageService {
         normalizedText: rawText,
         extractedFields: {
           ...extraDomainFields,
-          ...(result.extracted_fields || {}),
-          mrzLines: extraDomainFields.mrzLines || (result.extracted_fields?.mrz_lines ? { value: typeof result.extracted_fields.mrz_lines.value === 'string' ? result.extracted_fields.mrz_lines.value.split('\n') : result.extracted_fields.mrz_lines.value, confidence: 0.98 } : undefined),
-          mrz_lines: result.extracted_fields?.mrz_lines || extraDomainFields.mrzLines,
-          mrzValidation: extraDomainFields.mrzValidation || result.validation,
+          ...pythonFields,
+          mrzLines: selectedMrzField,
+          mrz_lines: pythonMrzLines.length >= 2 ? pythonMrzField : selectedMrzField,
+          mrzValidation: selectedMrzValidation,
           aiValidation: result.validation,
           detectedDocumentType: detectedType,
           classifiedType: classifiedType,
@@ -139,6 +160,13 @@ function domainFieldQuality(fields = {}) {
   const mrz = fields.mrzValidation?.value || fields.mrz_validation?.value || fields.mrzValidation || fields.mrz_validation;
   const checksumBonus = mrz?.isValid ? 10 : 0;
   return values.length + checksumBonus;
+}
+
+function mrzLinesOf(field) {
+  const value = field?.value ?? field;
+  if (Array.isArray(value)) return value.map((line) => String(line).trim()).filter(Boolean);
+  if (typeof value === 'string') return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return [];
 }
 
 function classifyDocumentType(rawText, filename = '') {

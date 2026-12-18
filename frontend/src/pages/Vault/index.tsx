@@ -26,6 +26,7 @@ import {
   DocumentScreening,
 } from '../../types';
 import { formatDate } from '../../lib/date';
+import { getTamperingOutcome, tamperingOutcomeLabel, tamperingOutcomeVariant } from '../../lib/tamperingOutcome';
 
 const STATUS_META = {
   ACTIVE:   { label: 'Active Enclave', variant: 'safe'   as const },
@@ -668,7 +669,7 @@ export const VaultPage: React.FC = () => {
                         { id: 'overview', label: 'Overview' },
                         { id: 'extraction', label: `OCR Data ${extraction ? '✓' : ''}` },
                         { id: 'analysis', label: `AI Findings ${analysis ? `(${findings.length})` : ''}` },
-                        { id: 'tampering', label: `Tampering ${tampering?.has_tampering_detected ? '⚠️' : tampering ? '✓' : ''}` },
+                        { id: 'tampering', label: `Tampering ${tampering ? (getTamperingOutcome(tampering) === 'GENUINE' ? '✓' : '⚠️') : ''}` },
                         { id: 'face', label: `Face ${faceVerification ? `(${faceVerification.status})` : ''}` },
                         { id: 'risk', label: `Risk ${riskScore ? `(${riskScore.risk_score})` : ''}` },
                         { id: 'screening', label: `Screening Verdict ${screening ? `[${screening.verdict}]` : ''}` },
@@ -917,8 +918,8 @@ export const VaultPage: React.FC = () => {
                                   {Math.round(tampering.overall_tampering_score * 100)} / 100
                                 </div>
                               </div>
-                              <Badge variant={tampering.has_tampering_detected ? 'threat' : 'safe'} size="md">
-                                {tampering.has_tampering_detected ? '⚠️ Tampering Detected' : '✓ Authentic Structure'}
+                              <Badge variant={tamperingOutcomeVariant(getTamperingOutcome(tampering))} size="md">
+                                {tamperingOutcomeLabel(getTamperingOutcome(tampering))}
                               </Badge>
                             </div>
 
