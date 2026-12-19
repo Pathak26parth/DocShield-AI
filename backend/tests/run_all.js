@@ -21,6 +21,12 @@ const testFiles = [
   'tests/watchlist.test.js',
   'tests/passportFormat.test.js',
   'tests/visaMrz.test.js',
+  'tests/rbac.test.js',
+  'tests/userManagement.test.js',
+  'tests/reviewQueue.test.js',
+  'tests/auditTrail.test.js',
+  'tests/policies.test.js',
+  'tests/biometricSession.test.js',
 ];
 
 console.log('🧪 Running DocShield AI Complete Backend Test Suite...\n');
