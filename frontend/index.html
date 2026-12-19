@@ -9,8 +9,39 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/src/styles/preloader.css">
   </head>
   <body>
+    <div id="preloader">
+      <canvas aria-hidden="true"></canvas>
+      <div class="boot-header">
+        <span>DS / 01 &nbsp; + &nbsp; SYSTEM BOOT</span>
+        <button type="button">Skip intro &#8599;</button>
+      </div>
+      <div class="boot-center" role="status" aria-label="Loading DocShield AI">
+        <div class="boot-radar" aria-hidden="true">
+          <svg viewBox="0 0 300 300" fill="none" stroke="currentColor">
+            <circle cx="150" cy="150" r="144" opacity=".35" stroke-dasharray="1 6.54" stroke-width="6"/>
+            <circle class="boot-orbit" cx="150" cy="150" r="133" stroke-dasharray="68 141" stroke-width="2"/>
+            <circle class="boot-orbit" cx="150" cy="150" r="119" stroke-dasharray="2 9 2 9 65 100" opacity=".65"/>
+            <circle cx="150" cy="150" r="106" fill="currentColor" fill-opacity=".04" stroke-opacity=".25"/>
+            <path d="M10 150h35m210 0h35M150 10v35m0 210v35"/>
+            <g transform="translate(63 63) scale(1.45)" stroke-linejoin="round" stroke-linecap="round">
+              <path class="boot-trace" pathLength="1" d="M60 10 98 25C98 68 81 99 60 110 39 99 22 68 22 25Z" stroke-width="5" fill="currentColor" fill-opacity=".09"/>
+              <path class="boot-trace" pathLength="1" d="M38 65V30H67L79 42V65H38M67 30V42H79M46 41H59M46 50H64M46 58H56" stroke-width="3"/>
+              <path class="boot-trace" pathLength="1" d="M13 55 45 88 108 19" stroke="var(--boot-ink)" stroke-width="9"/>
+            </g>
+          </svg>
+          <i></i>
+        </div>
+        <strong aria-hidden="true">DocShield <em>AI</em></strong>
+        <div class="boot-meter" aria-hidden="true">
+          <span>Initializing</span><output>000%</output>
+          <div></div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/preloader.ts"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

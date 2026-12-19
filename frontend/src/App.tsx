@@ -60,6 +60,13 @@ const PageLoader: React.FC = () => (
   </div>
 );
 
+function InitialRouteReady() {
+  useEffect(() => {
+    document.getElementById('preloader')?.setAttribute('data-ready', '');
+  }, []);
+  return null;
+}
+
 function RouteSceneSync() {
   const location = useLocation();
   const { setVariant } = useScene();
@@ -85,6 +92,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
       <div className="relative" style={{ zIndex: 10 }}>
         <Navbar theme={theme} onToggleTheme={onToggle} />
         <Suspense fallback={<PageLoader />}>
+          <InitialRouteReady />
           <AnimatePresence mode="wait">
             <Routes location={location} key={location.pathname}>
               {/* Public Core Route */}
