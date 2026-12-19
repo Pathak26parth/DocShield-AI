@@ -27,7 +27,8 @@ const PERMISSIONS_LIST = [
   { slug: 'organizations:invite', resource: 'organizations', action: 'invite', description: 'Send organization invitations' },
 
   // Document Management, Processing & Screening
-  { slug: 'documents:read', resource: 'documents', action: 'read', description: 'View screened documents' },
+  { slug: 'documents:read', resource: 'documents', action: 'read', description: 'View own screened documents' },
+  { slug: 'documents:read_all', resource: 'documents', action: 'read_all', description: 'View all documents in the organization' },
   { slug: 'documents:create', resource: 'documents', action: 'create', description: 'Upload documents for screening' },
   { slug: 'documents:update', resource: 'documents', action: 'update', description: 'Update document metadata' },
   { slug: 'documents:delete', resource: 'documents', action: 'delete', description: 'Remove documents from vault' },
@@ -39,6 +40,9 @@ const PERMISSIONS_LIST = [
   { slug: 'documents:view_extraction', resource: 'documents', action: 'view_extraction', description: 'View extracted text and structured OCR fields' },
   { slug: 'screening:run', resource: 'screening', action: 'run', description: 'Execute AI document screening pipeline' },
   { slug: 'screening:read', resource: 'screening', action: 'read', description: 'View screening analysis and telemetry' },
+  { slug: 'review_queue:read', resource: 'review_queue', action: 'read', description: 'View manual review queue and officer decisions' },
+  { slug: 'review_queue:claim', resource: 'review_queue', action: 'claim', description: 'Claim or assign review queue cases' },
+  { slug: 'review_queue:resolve', resource: 'review_queue', action: 'resolve', description: 'Resolve review queue cases with decision and note' },
 
   // AI & Document Intelligence
   { slug: 'analysis:read', resource: 'analysis', action: 'read', description: 'View AI document intelligence analyses and risk indicators' },
@@ -64,55 +68,109 @@ const PERMISSIONS_LIST = [
   // Watchlist Management
   { slug: 'watchlist:read', resource: 'watchlist', action: 'read', description: 'View travel document watchlists' },
   { slug: 'watchlist:create', resource: 'watchlist', action: 'create', description: 'Add travel document to watchlist' },
+  { slug: 'watchlist:update', resource: 'watchlist', action: 'update', description: 'Update watchlist entries' },
   { slug: 'watchlist:delete', resource: 'watchlist', action: 'delete', description: 'Remove travel document from watchlist' },
+  { slug: 'watchlist:import', resource: 'watchlist', action: 'import', description: 'Bulk import watchlist entries via CSV' },
 
-  // Vault, Reports & Audit
+  // Vault, Reports, Policies, System Status & Audit
   { slug: 'vault:read', resource: 'vault', action: 'read', description: 'Access encrypted document vault' },
   { slug: 'vault:manage', resource: 'vault', action: 'manage', description: 'Manage vault security policies' },
   { slug: 'reports:read', resource: 'reports', action: 'read', description: 'View compliance and screening reports' },
   { slug: 'reports:create', resource: 'reports', action: 'create', description: 'Generate screening audit reports' },
   { slug: 'audit_logs:read', resource: 'audit_logs', action: 'read', description: 'Access digital investigation audit logs' },
+  { slug: 'audit_logs:export', resource: 'audit_logs', action: 'export', description: 'Export audit logs as CSV' },
+  { slug: 'policies:read', resource: 'policies', action: 'read', description: 'View enforced security and biometric policies' },
+  { slug: 'policies:update', resource: 'policies', action: 'update', description: 'Update and enforce security policies' },
+  { slug: 'system_status:read', resource: 'system_status', action: 'read', description: 'View live system health and latency telemetry' },
+  { slug: 'admin:overview', resource: 'admin', action: 'overview', description: 'View admin overview feed' },
+];
+
+const OFFICER_PERMISSIONS = [
+  'documents:read',
+  'documents:create',
+  'documents:update',
+  'documents:download',
+  'documents:upload_version',
+  'documents:view_versions',
+  'documents:process',
+  'documents:view_extraction',
+  'screening:run',
+  'screening:read',
+  'analysis:read',
+  'analysis:run',
+  'findings:read',
+  'tampering:run',
+  'tampering:read',
+  'face_verification:run',
+  'face_verification:read',
+  'risk:run',
+  'risk:read',
+  'organizations:read',
+  'reports:read',
+  'reports:create',
+  'threats:read',
+  'vault:read',
 ];
 
 const ROLES_LIST = [
   {
-    name: 'Super Admin',
+    name: 'Admin',
     slug: 'super_admin',
     description: 'Full unrestricted system administration access',
     is_system: true,
     permissionSlugs: PERMISSIONS_LIST.map((p) => p.slug),
   },
   {
-    name: 'Screening Officer',
+    name: 'Supervisor',
+    slug: 'supervisor',
+    description: 'Officer rights plus review queue (claim/resolve), organization-wide scan viewing, and watchlist management',
+    is_system: true,
+    permissionSlugs: [
+      ...OFFICER_PERMISSIONS,
+      'documents:read_all',
+      'review_queue:read',
+      'review_queue:claim',
+      'review_queue:resolve',
+      'watchlist:read',
+      'watchlist:create',
+      'watchlist:update',
+      'watchlist:delete',
+      'watchlist:import',
+      'admin:overview',
+    ],
+  },
+  {
+    name: 'Officer',
     slug: 'screening_officer',
-    description: 'Can upload documents, trigger screening, and manage documents within organization',
+    description: 'Screen documents, view own scans, and request review',
+    is_system: true,
+    permissionSlugs: OFFICER_PERMISSIONS,
+  },
+  {
+    name: 'Auditor',
+    slug: 'auditor',
+    description: 'Read-only access to scans, decisions, and the audit trail with export',
     is_system: true,
     permissionSlugs: [
       'documents:read',
-      'documents:create',
-      'documents:update',
-      'documents:download',
-      'documents:upload_version',
+      'documents:read_all',
       'documents:view_versions',
-      'documents:process',
       'documents:view_extraction',
-      'screening:run',
+      'documents:download',
       'screening:read',
       'analysis:read',
-      'analysis:run',
       'findings:read',
-      'tampering:run',
       'tampering:read',
-      'face_verification:run',
       'face_verification:read',
-      'risk:run',
       'risk:read',
+      'review_queue:read',
       'watchlist:read',
-      'watchlist:create',
       'organizations:read',
       'reports:read',
-      'reports:create',
       'threats:read',
+      'vault:read',
+      'audit_logs:read',
+      'audit_logs:export',
     ],
   },
 ];
@@ -182,10 +240,15 @@ export async function seedDatabase() {
       );
     } else {
       roleId = existingRole.id;
+      await db.execute(
+        'UPDATE roles SET name = ?, description = ? WHERE id = ?;',
+        [roleDef.name, roleDef.description, roleId]
+      );
     }
     roleIdMap.set(roleDef.slug, roleId);
 
-    // Associate permissions
+    // Synchronize permissions for system roles so updates take effect cleanly
+    await db.execute('DELETE FROM role_permissions WHERE role_id = ?;', [roleId]);
     for (const pSlug of roleDef.permissionSlugs) {
       const pId = permissionIdMap.get(pSlug);
       if (pId) {
@@ -342,6 +405,58 @@ export async function seedDatabase() {
     officerId = existingOfficer.id;
   }
 
+  // 5b. Seed Supervisor User (supervisor@docshield.ai / SupervisorPassword123!)
+  const supervisorRoleId = roleIdMap.get('supervisor');
+  const supervisorEmail = 'supervisor@docshield.ai';
+  let supervisorId;
+  const existingSupervisor = await db.queryOne('SELECT id FROM users WHERE email = ?;', [supervisorEmail]);
+
+  if (!existingSupervisor) {
+    supervisorId = uuidv4();
+    const salt = await bcrypt.genSalt(env.BCRYPT_SALT_ROUNDS);
+    const passwordHash = await bcrypt.hash('SupervisorPassword123!', salt);
+
+    await db.execute(
+      `INSERT INTO users (id, name, email, password_hash, status, email_verified)
+       VALUES (?, ?, ?, ?, 'ACTIVE', TRUE);`,
+      [supervisorId, 'Supervisor Alex Mercer', supervisorEmail, passwordHash]
+    );
+  } else {
+    supervisorId = existingSupervisor.id;
+  }
+  if (supervisorRoleId) {
+    await db.execute(
+      'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
+      [supervisorId, supervisorRoleId]
+    );
+  }
+
+  // 5c. Seed Auditor User (auditor@docshield.ai / AuditorPassword123!)
+  const auditorRoleId = roleIdMap.get('auditor');
+  const auditorEmail = 'auditor@docshield.ai';
+  let auditorId;
+  const existingAuditor = await db.queryOne('SELECT id FROM users WHERE email = ?;', [auditorEmail]);
+
+  if (!existingAuditor) {
+    auditorId = uuidv4();
+    const salt = await bcrypt.genSalt(env.BCRYPT_SALT_ROUNDS);
+    const passwordHash = await bcrypt.hash('AuditorPassword123!', salt);
+
+    await db.execute(
+      `INSERT INTO users (id, name, email, password_hash, status, email_verified)
+       VALUES (?, ?, ?, ?, 'ACTIVE', TRUE);`,
+      [auditorId, 'Auditor Samira Patel', auditorEmail, passwordHash]
+    );
+  } else {
+    auditorId = existingAuditor.id;
+  }
+  if (auditorRoleId) {
+    await db.execute(
+      'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
+      [auditorId, auditorRoleId]
+    );
+  }
+
   // 6. Seed Default Organization and Memberships
   const defaultOrgSlug = 'global-security';
   let defaultOrgId;
@@ -432,6 +547,36 @@ export async function seedDatabase() {
         `INSERT INTO organization_members (id, organization_id, user_id, role_id, status)
          VALUES (?, ?, ?, ?, 'ACTIVE');`,
         [uuidv4(), defaultOrgId, officerId, officerRoleId]
+      );
+    }
+  }
+
+  // Map Supervisor to Org
+  if (supervisorId && defaultOrgId && supervisorRoleId) {
+    const existingMember = await db.queryOne(
+      'SELECT id FROM organization_members WHERE organization_id = ? AND user_id = ?;',
+      [defaultOrgId, supervisorId]
+    );
+    if (!existingMember) {
+      await db.execute(
+        `INSERT INTO organization_members (id, organization_id, user_id, role_id, status)
+         VALUES (?, ?, ?, ?, 'ACTIVE');`,
+        [uuidv4(), defaultOrgId, supervisorId, supervisorRoleId]
+      );
+    }
+  }
+
+  // Map Auditor to Org
+  if (auditorId && defaultOrgId && auditorRoleId) {
+    const existingMember = await db.queryOne(
+      'SELECT id FROM organization_members WHERE organization_id = ? AND user_id = ?;',
+      [defaultOrgId, auditorId]
+    );
+    if (!existingMember) {
+      await db.execute(
+        `INSERT INTO organization_members (id, organization_id, user_id, role_id, status)
+         VALUES (?, ?, ?, ?, 'ACTIVE');`,
+        [uuidv4(), defaultOrgId, auditorId, auditorRoleId]
       );
     }
   }

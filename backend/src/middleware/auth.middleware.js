@@ -46,6 +46,32 @@ export const requireSuperAdmin = (req, res, next) => {
   return next();
 };
 
+export const requirePermission = (...requiredPermissions) => (req, res, next) => {
+  if (!req.user) {
+    return next(AppError.unauthorized('Authentication required', 'AUTH_TOKEN_MISSING'));
+  }
+  const userPermissions = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+  const hasAll = requiredPermissions.every((perm) => userPermissions.includes(perm));
+  if (!hasAll) {
+    return next(
+      AppError.forbidden('Insufficient permissions for this action', 'FORBIDDEN_INSUFFICIENT_PERMISSIONS')
+    );
+  }
+  return next();
+};
+
+export const requireRole = (...requiredRoles) => (req, res, next) => {
+  if (!req.user) {
+    return next(AppError.unauthorized('Authentication required', 'AUTH_TOKEN_MISSING'));
+  }
+  const userRoles = Array.isArray(req.user.roles) ? req.user.roles : [];
+  const hasAny = requiredRoles.some((role) => userRoles.includes(role));
+  if (!hasAny) {
+    return next(AppError.forbidden('Role clearance required', 'FORBIDDEN_ROLE_REQUIRED'));
+  }
+  return next();
+};
+
 export const optionalAuth = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;

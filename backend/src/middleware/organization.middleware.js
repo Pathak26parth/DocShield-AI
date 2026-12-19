@@ -68,6 +68,11 @@ export const requireOrgPermission = (...requiredPermissions) => {
     if (!req.user || !req.organization) {
       return next(AppError.unauthorized('Authentication and Organization context required', 'AUTH_REQUIRED'));
     }
+    const userPermissions = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+    const hasAll = requiredPermissions.every((perm) => userPermissions.includes(perm));
+    if (!hasAll) {
+      return next(AppError.forbidden('Insufficient organization permissions', 'FORBIDDEN_INSUFFICIENT_PERMISSIONS'));
+    }
     next();
   };
 };
@@ -76,6 +81,11 @@ export const requireOrgRole = (...requiredRoles) => {
   return (req, res, next) => {
     if (!req.user || !req.organization) {
       return next(AppError.unauthorized('Authentication and Organization context required', 'AUTH_REQUIRED'));
+    }
+    const userRoles = new Set([...(req.user.roles || []), req.orgMembership?.role_slug].filter(Boolean));
+    const hasAny = requiredRoles.some((role) => userRoles.has(role));
+    if (!hasAny) {
+      return next(AppError.forbidden('Insufficient organization role clearance', 'FORBIDDEN_ROLE_REQUIRED'));
     }
     next();
   };

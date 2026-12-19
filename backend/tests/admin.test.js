@@ -68,14 +68,12 @@ describe('Super Admin Mission Command & Telemetry API Tests', () => {
     assert.ok(typeof data.data.metrics.totalOrganizations === 'number');
   });
 
-  test('2. GET /admin/telemetry - Authenticated officer should receive telemetry', async () => {
+  test('2. GET /admin/telemetry - Officer should be rejected with 403', async () => {
     const res = await fetch(`${baseUrl}/admin/telemetry`, {
       headers: { Authorization: `Bearer ${officerToken}` },
     });
 
-    const data = await res.json();
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(data.success, true);
+    assert.strictEqual(res.status, 403);
   });
 
   test('3. GET /admin/telemetry - Unauthenticated request should be rejected (401)', async () => {

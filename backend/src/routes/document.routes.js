@@ -10,7 +10,7 @@ import { faceVerificationController } from '../controllers/faceVerification.cont
 import { riskController } from '../controllers/risk.controller.js';
 import { screeningController } from '../controllers/screening.controller.js';
 import { verificationController } from '../controllers/verification.controller.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, requirePermission } from '../middleware/auth.middleware.js';
 import { resolveOrganization } from '../middleware/organization.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { uploadLimiter } from '../middleware/rateLimiter.middleware.js';
@@ -34,6 +34,7 @@ const router = Router();
 router.post(
   '/',
   requireAuth,
+  requirePermission('documents:create'),
   resolveOrganization,
   uploadLimiter,
   upload.single('file'),
@@ -73,6 +74,7 @@ router.get(
 // Update document metadata
 router.patch(
   '/:id',
+  requirePermission('documents:update'),
   validate(updateDocumentSchema),
   docController.updateMetadata
 );
@@ -80,12 +82,14 @@ router.patch(
 // Soft delete / archive document
 router.delete(
   '/:id',
+  requirePermission('documents:delete'),
   docController.deleteDocument
 );
 
 // Upload new version for existing document
 router.post(
   '/:id/versions',
+  requirePermission('documents:upload_version'),
   uploadLimiter,
   upload.single('file'),
   docController.uploadNewVersion
@@ -106,6 +110,7 @@ router.get(
 // Phase 5: Trigger Document Processing Pipeline
 router.post(
   '/:id/process',
+  requirePermission('documents:process'),
   validate(triggerProcessingSchema),
   processingController.triggerProcessing
 );
@@ -125,6 +130,7 @@ router.get(
 // Phase 6: Run AI Document Intelligence Analysis
 router.post(
   '/:id/analysis/run',
+  requirePermission('analysis:run'),
   validate(runAnalysisSchema),
   analysisController.runAnalysis
 );
@@ -150,6 +156,7 @@ router.get(
 // Phase 7: Run Tampering Forensics Analysis
 router.post(
   '/:id/tampering/analyze',
+  requirePermission('tampering:run'),
   validate(runTamperingSchema),
   tamperingController.runTamperingAnalysis
 );
@@ -161,8 +168,9 @@ router.get(
 );
 
 const biometricLimiter = rateLimit({ windowMs: 60_000, limit: 20, keyGenerator: req => req.user.userId });
-router.post('/:id/face-verification/cancel', faceVerificationController.cancel);
+router.post('/:id/face-verification/cancel', requirePermission('face_verification:run'), faceVerificationController.cancel);
 router.post('/:id/face-verification/live-frame',
+  requirePermission('face_verification:run'),
   rateLimit({ windowMs: 60_000, limit: 750, keyGenerator: req => req.user.userId }),
   multer({ limits: { fileSize: 256 * 1024, files: 1, fields: 3, fieldSize: 128 } }).single('frame'),
   faceVerificationController.sample,
@@ -171,11 +179,13 @@ router.post('/:id/face-verification/live-frame',
 // Phase 7: Run Face Verification
 router.post(
   '/:id/face-verification/liveness-challenge',
+  requirePermission('face_verification:run'),
   biometricLimiter, faceVerificationController.createLivenessChallenge,
 );
 
 router.post(
   '/:id/face-verification',
+  requirePermission('face_verification:run'),
   biometricLimiter, validate(faceVerificationSchema),
   faceVerificationController.runFaceVerification
 );
@@ -189,6 +199,7 @@ router.get(
 // Phase 8: Calculate Risk Score
 router.post(
   '/:id/risk/calculate',
+  requirePermission('risk:run'),
   validate(calculateRiskSchema),
   riskController.calculateRisk
 );
@@ -202,6 +213,7 @@ router.get(
 // Phase 8: Run Unified Document Screening Intelligence
 router.post(
   '/:id/screening/run',
+  requirePermission('screening:run'),
   validate(runScreeningSchema),
   screeningController.runScreening
 );
@@ -215,6 +227,7 @@ router.get(
 // Sequential Verification Pipeline Route
 router.post(
   '/:id/verify-pipeline',
+  requirePermission('documents:process'),
   verificationController.runVerificationPipeline
 );
 

@@ -25,7 +25,9 @@ export const uploadDocument = async (req, res, next) => {
 
 export const listDocuments = async (req, res, next) => {
   try {
-    const result = await documentService.listDocuments(req.organization.id, { ...req.query, uploadedBy: req.user.userId });
+    const canReadAll = Array.isArray(req.user?.permissions) && req.user.permissions.includes('documents:read_all');
+    const query = canReadAll ? { ...req.query } : { ...req.query, uploadedBy: req.user.userId };
+    const result = await documentService.listDocuments(req.organization.id, query);
     return ResponseUtil.sendPaginated(res, result.data, result.pagination);
   } catch (error) {
     next(error);
@@ -35,7 +37,9 @@ export const listDocuments = async (req, res, next) => {
 export const requireOwner = async (req, res, next) => {
   try {
     const doc = await documentService.getDocumentById(req.params.id, req.organization.id);
-    if (!req.user.userId || doc.uploaded_by !== req.user.userId) {
+    const canReadAll = Array.isArray(req.user?.permissions) && req.user.permissions.includes('documents:read_all');
+    const isReadMethod = req.method === 'GET' || req.method === 'HEAD';
+    if (!req.user.userId || (doc.uploaded_by !== req.user.userId && !(canReadAll && isReadMethod))) {
       throw AppError.notFound('Document not found in organization', 'DOCUMENT_NOT_FOUND');
     }
     req.ownedDocument = doc;

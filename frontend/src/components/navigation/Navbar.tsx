@@ -23,7 +23,10 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
   const location = useLocation();
-  const { user, isAuthenticated, isSuperAdmin, logout } = useAuth();
+  const { user, isAuthenticated, isSuperAdmin, hasRole, logout } = useAuth();
+  const canAccessConsole = Boolean(
+    isAuthenticated && (isSuperAdmin || hasRole('supervisor') || hasRole('auditor'))
+  );
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
@@ -103,7 +106,7 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
                 </Link>
               );
             })}
-            {isAuthenticated && isSuperAdmin && (
+            {canAccessConsole && (
               <Link
                 to="/admin"
                 className={cn(
@@ -170,7 +173,7 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
                         Profile Settings
                       </Link>
 
-                      {isSuperAdmin && (
+                      {canAccessConsole && (
                         <Link
                           to="/admin"
                           className="flex items-center gap-2 px-3 py-2 rounded-lg text-[var(--accent)] hover:bg-[var(--accent-muted)] transition-colors font-semibold"
@@ -268,7 +271,7 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
               </Link>
             ))}
 
-            {isAuthenticated && isSuperAdmin && (
+            {canAccessConsole && (
               <Link
                 to="/admin"
                 className={cn(

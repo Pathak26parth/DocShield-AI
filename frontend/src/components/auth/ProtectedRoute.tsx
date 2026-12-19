@@ -35,8 +35,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   const missingAdmin = requireSuperAdmin && !isSuperAdmin;
-  const missingRole = requiredRole && !hasRole(requiredRole);
-  const missingPerm = requiredPermission && !hasPermission(requiredPermission);
+  const roleList = Array.isArray(requiredRole) ? requiredRole : requiredRole ? [requiredRole] : [];
+  const missingRole = roleList.length > 0 && !roleList.some((r) => hasRole(r));
+  const permList = Array.isArray(requiredPermission) ? requiredPermission : requiredPermission ? [requiredPermission] : [];
+  const missingPerm = permList.length > 0 && !permList.some((p) => hasPermission(p));
 
   if (missingAdmin || missingRole || missingPerm) {
     return (
@@ -46,10 +48,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
             403 // Clearance Denied
           </div>
           <h1 className="text-xl font-bold text-[var(--text-1)]">
-            System Administrator Access Required
+            Insufficient Role Clearance
           </h1>
           <p className="text-xs text-[var(--text-2)] leading-relaxed">
-            This console is restricted to accounts with <span className="text-[var(--accent)] font-semibold">super_admin</span> clearance (<span className="text-[var(--text-1)]">admin@gmail.com</span>).
+            Your current role does not have permission to open this console view.
           </p>
           <div className="flex gap-2 justify-center pt-2">
             <Link
@@ -62,7 +64,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
               to="/login"
               className="px-4 py-2 rounded-lg text-xs bg-[var(--accent)] text-[#05070A] font-bold"
             >
-              Sign In as Admin
+              Switch Account
             </Link>
           </div>
         </div>

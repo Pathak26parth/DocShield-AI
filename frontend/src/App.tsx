@@ -174,27 +174,19 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
                 }
               />
 
-              {/* Admin Panel Routes */}
+              {/* Admin Console Routes */}
               <Route
                 path="/admin"
                 element={
-                  <ProtectedRoute requireSuperAdmin>
+                  <ProtectedRoute requiredRole={['super_admin', 'supervisor', 'auditor']}>
                     <PageWrapper><MissionCommandPage /></PageWrapper>
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/admin/organization"
-                element={
-                  <ProtectedRoute requireSuperAdmin>
-                    <PageWrapper><OrganizationManagementPage /></PageWrapper>
                   </ProtectedRoute>
                 }
               />
               <Route
                 path="/admin/watchlist"
                 element={
-                  <ProtectedRoute requireSuperAdmin>
+                  <ProtectedRoute requiredRole={['super_admin', 'supervisor']}>
                     <PageWrapper><WatchlistManagementPage /></PageWrapper>
                   </ProtectedRoute>
                 }
@@ -210,7 +202,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route
                 path="/admin/audit-trail"
                 element={
-                  <ProtectedRoute requireSuperAdmin>
+                  <ProtectedRoute requiredRole={['super_admin', 'auditor']}>
                     <PageWrapper><AuditTrailPage /></PageWrapper>
                   </ProtectedRoute>
                 }
