@@ -42,7 +42,8 @@ describe('Step 5: Append-Only Audit Trail, Filters, CSV Export & Redaction', () 
     const orgRes = await fetch(`${baseUrl}/organizations`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    orgId = (await orgRes.json()).data.organizations[0].id;
+    const orgList = (await orgRes.json()).data.organizations;
+    orgId = (orgList.find((o) => o.slug === 'global-security') || orgList[0]).id;
 
     docId = crypto.randomUUID();
     await db.execute(

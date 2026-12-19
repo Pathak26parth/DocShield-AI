@@ -40,7 +40,8 @@ describe('Step 1: Roles & Permission Matrix Enforcement', () => {
       headers: { Authorization: `Bearer ${tokens.admin}` },
     });
     const orgBody = await orgRes.json();
-    orgId = orgBody.data.organizations[0].id;
+    const globalOrg = orgBody.data.organizations.find((o) => o.slug === 'global-security');
+    orgId = (globalOrg || orgBody.data.organizations[0]).id;
   });
 
   after(async () => {

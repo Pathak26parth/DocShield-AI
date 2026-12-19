@@ -46,7 +46,8 @@ describe('Step 3: Review Queue, Claim Conflicts, Mandatory Note & Verdict Preser
     const orgRes = await fetch(`${baseUrl}/organizations`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    orgId = (await orgRes.json()).data.organizations[0].id;
+    const orgList = (await orgRes.json()).data.organizations;
+    orgId = (orgList.find((o) => o.slug === 'global-security') || orgList[0]).id;
 
     // Create a second supervisor to test claim conflicts
     const sup2Email = `sup2.${Date.now()}@docshield.ai`;
