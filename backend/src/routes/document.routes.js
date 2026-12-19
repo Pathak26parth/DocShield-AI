@@ -9,6 +9,7 @@ import { tamperingController } from '../controllers/tampering.controller.js';
 import { faceVerificationController } from '../controllers/faceVerification.controller.js';
 import { riskController } from '../controllers/risk.controller.js';
 import { screeningController } from '../controllers/screening.controller.js';
+import { reviewQueueController } from '../controllers/reviewQueue.controller.js';
 import { verificationController } from '../controllers/verification.controller.js';
 import { requireAuth, requirePermission } from '../middleware/auth.middleware.js';
 import { resolveOrganization } from '../middleware/organization.middleware.js';
@@ -229,6 +230,13 @@ router.post(
   '/:id/verify-pipeline',
   requirePermission('documents:process'),
   verificationController.runVerificationPipeline
+);
+
+// Explicit manual review request by Officer / Supervisor / Admin
+router.post(
+  '/:id/request-review',
+  requirePermission('screening:run'),
+  reviewQueueController.requestDocumentReview
 );
 
 export default router;

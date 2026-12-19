@@ -5,6 +5,7 @@ import { documentRepository } from '../../repositories/document.repository.js';
 import { tamperingDetectorService } from '../tampering/tamperingDetector.service.js';
 import { classifyScreeningVerdict, resolveTamperingOutcome } from '../tampering/tamperingOutcome.js';
 import { faceVerificationService } from '../faceVerification/faceVerification.service.js';
+import { reviewQueueRepository } from '../../repositories/reviewQueue.repository.js';
 import { riskScoreService } from '../risk/riskScore.service.js';
 import { aiAnalysisService } from '../ai/aiAnalysis.service.js';
 import { documentValidationService } from '../validation/documentValidation.service.js';
@@ -240,6 +241,27 @@ export class ScreeningService {
         impactScore: factor.impactScore,
         evidence: factor.evidence,
       });
+    }
+
+    // 10b. Enqueue review case if manual review is needed
+    if (
+      verdict === SCREENING_VERDICTS.REVIEW_REQUIRED ||
+      ['SUSPICIOUS', 'INCONCLUSIVE'].includes(tamperingDecision.outcome) ||
+      ['MANUAL_REVIEW_REQUIRED', 'INCONCLUSIVE'].includes(biometric?.outcome)
+    ) {
+      const systemVerdict = verdict === SCREENING_VERDICTS.REVIEW_REQUIRED
+        ? 'REVIEW_REQUIRED'
+        : ['SUSPICIOUS', 'INCONCLUSIVE'].includes(tamperingDecision.outcome)
+          ? tamperingDecision.outcome
+          : 'NEEDS_REVIEW';
+      await reviewQueueRepository.ensureCase({
+        documentId: doc.id,
+        versionId: version.id,
+        screeningId: screening.id,
+        organizationId,
+        systemVerdict,
+        actorUserId: reqMeta.userId || null,
+      }).catch(() => {});
     }
 
     // 11. Audit log
