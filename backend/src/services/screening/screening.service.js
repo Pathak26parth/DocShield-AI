@@ -64,14 +64,12 @@ export class ScreeningService {
     }
 
     // 5. Module 4: Run / Ensure Face Verification
-    let faceVerification = await faceVerificationService.getLatestVerification(documentId, organizationId, version.id);
-    if (!faceVerification || options.forceRerun || options.referenceFaceBuffer) {
-      faceVerification = await faceVerificationService.verifyFace(documentId, organizationId, {
-        versionNumber: targetVersionNumber,
-        referenceFaceBuffer: options.referenceFaceBuffer,
-        simulateMismatch: options.simulateMismatch,
-        simulateInconclusive: options.simulateInconclusive,
-      }, reqMeta);
+    const faceVerification = await faceVerificationService.getLatestVerification(documentId, organizationId, version.id);
+    const biometric = faceVerification?.metadata?.biometric;
+    const verified = faceVerification?.status === 'MATCH' && biometric?.outcome === 'VERIFIED'
+      && biometric.calibrated === true && biometric.liveness === 'LIVE' && biometric.comparison === 'MATCH';
+    if (options.faceVerificationId && options.faceVerificationId !== faceVerification?.id) {
+      throw AppError.conflict('This biometric result is stale. Reopen the latest scan.');
     }
 
     // 6. Calculate Risk Score
@@ -98,11 +96,11 @@ export class ScreeningService {
       (validationResult && !validationResult.isValid)
         || riskBreakdown.qualityReview?.required
         || tamperingDecision.outcome === 'INCONCLUSIVE'
-        || ['INCONCLUSIVE', 'LIVENESS_INCONCLUSIVE', 'LIVENESS_FAILED'].includes(faceVerification?.status),
+        || !verified,
     );
     verdict = classifyScreeningVerdict({
       tamperingOutcome: tamperingDecision.outcome,
-      nonTamperingRiskScore,
+      nonTamperingRiskScore: faceVerification?.status === 'NO_MATCH' ? Number(riskBreakdown.validationScore || 0) : nonTamperingRiskScore,
       hasWatchlistHit,
       hasDocTypeMismatch,
       hasCriticalValidationFailure,
@@ -111,6 +109,7 @@ export class ScreeningService {
       riskScore,
     });
 
+    if (!verified) recommendations.push(biometric?.reason || 'A live verification is still required.');
     if (verdict === SCREENING_VERDICTS.REJECTED) {
       recommendations.push('Refuse identity clearance: Critical security risk, document mismatch, format failure, or tampering detected.');
       recommendations.push('Immediate escalation to Border Fraud & Forensic Enforcement Unit.');
@@ -178,7 +177,16 @@ export class ScreeningService {
     }
 
     // D. Biometric factors
-    if (faceVerification && faceVerification.status !== 'MATCH'
+    if (!verified && biometric) {
+      factorsToCreate.push({
+        category: 'BIOMETRIC',
+        severity: biometric.reason_code === 'LIVENESS_TIMEOUT' ? 'HIGH' : 'INFO',
+        title: biometric.outcome,
+        description: biometric.reason,
+        impactScore: riskBreakdown.biometricScore || 0,
+        evidence: biometric.reason_code,
+      });
+    } else if (faceVerification && faceVerification.status !== 'MATCH'
       && !['LIVENESS_INCONCLUSIVE', 'LIVENESS_FAILED', 'INCONCLUSIVE'].includes(faceVerification.status)) {
       factorsToCreate.push({
         category: 'BIOMETRIC',
@@ -200,7 +208,7 @@ export class ScreeningService {
       documentId: doc.id,
       versionId: version.id,
       organizationId,
-      status: 'COMPLETED',
+      status: faceVerification ? 'COMPLETED' : 'PENDING',
       overallRiskScore: scoreVal,
       overallRiskLevel: levelVal,
       verdict,
@@ -211,6 +219,9 @@ export class ScreeningService {
         tamperingScore: tampering ? tampering.overall_tampering_score : 0,
         tamperingOutcome: tamperingDecision.outcome,
         tamperingOutcomeSource: tamperingDecision.source,
+        faceVerificationId: faceVerification?.id || null,
+        biometricOutcome: biometric?.outcome || 'NOT_STARTED',
+        biometricVerified: verified,
         faceStatus: faceVerification ? faceVerification.status : 'N/A',
         validationStatus: validationResult?.isValid ? 'PASSED' : 'FLAGGED',
         watchlistStatus: validationResult?.checks?.watchlistCheck?.status || 'CLEAR',
@@ -234,7 +245,7 @@ export class ScreeningService {
     // 11. Audit log
     await auditService.log({
       organizationId,
-      userId: reqMeta.userId || null,
+      actorUserId: reqMeta.userId || null,
       action: AUDIT_ACTIONS.SCREENING_COMPLETED,
       resourceType: 'document_screening',
       resourceId: screening.id,
@@ -263,7 +274,15 @@ export class ScreeningService {
       throw AppError.notFound('Document not found in organization', 'DOCUMENT_NOT_FOUND');
     }
 
-    return screeningRepository.findLatestByDocument(documentId, organizationId, versionId);
+    const target = versionId || (await documentVersionRepository.findByVersionNumber(documentId, doc.current_version))?.id;
+    if (!target) return null;
+    const screening = await screeningRepository.findLatestByDocument(documentId, organizationId, target);
+    if (!screening) return null;
+    const face = await faceVerificationService.getLatestVerification(documentId, organizationId, target);
+    if ((screening.metadata?.faceVerificationId ?? null) !== (face?.id ?? null)) return null;
+    if (screening.verdict === 'PASSED' && (face?.status !== 'MATCH' ||
+        face.metadata?.biometric?.outcome !== 'VERIFIED')) return null;
+    return screening;
   }
 }
 

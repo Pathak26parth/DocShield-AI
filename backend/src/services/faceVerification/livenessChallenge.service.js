@@ -1,15 +1,34 @@
 import crypto from 'crypto';
+import { aiClient } from '../ai/aiClient.js';
 
-const CHALLENGE_TTL_MS = 45_000;
-const REPLAY_TTL_MS = 10 * 60_000;
+const CHALLENGE_TTL_MS = 150_000;
+const minutes = Number(process.env.BIOMETRIC_REPLAY_MINUTES || 10);
+const REPLAY_TTL_MS = (Number.isFinite(minutes) && minutes >= 10 && minutes <= 1440 ? minutes : 10) * 60_000;
 
 export class LivenessChallengeService {
-  constructor() {
+  constructor(onClose = () => {}) {
+    this.onClose = onClose;
     this.pending = new Map();
     this.seenSequences = new Map();
+    setInterval(() => this._expireEntries(), 60000).unref();
   }
 
-  issue({ documentId, organizationId, userId }) {
+  close(id) {
+    const entry = this.pending.get(id);
+    if (entry) {
+      this.pending.delete(id);
+      this.onClose(entry);
+    }
+  }
+
+  invalidate(documentId, organizationId, userId) {
+    for (const [id, entry] of this.pending) {
+      if (entry.documentId === documentId && entry.organizationId === organizationId && entry.userId === (userId || null)) this.close(id);
+    }
+  }
+
+  issue({ documentId, organizationId, userId, versionId, mode }) {
+    this.invalidate(documentId, organizationId, userId);
     this._expireEntries();
     const challengeId = crypto.randomUUID();
     const nonce = crypto.randomBytes(32).toString('base64url');
@@ -18,39 +37,45 @@ export class LivenessChallengeService {
       : ['TURN_RIGHT', 'TURN_LEFT'];
     const expiresAt = Date.now() + CHALLENGE_TTL_MS;
     this.pending.set(challengeId, {
+      versionId, mode, key: crypto.randomBytes(32).toString('base64url'),
+      startedAt: Date.now(), best: 0, terminal: false, sequence: 0,
       nonceHash: this._hash(nonce),
       documentId,
       organizationId,
       userId: userId || null,
-      actions: ['CENTER', ...turns],
+      actions: ['CENTER', 'BLINK', ...turns],
       expiresAt,
     });
 
     return {
       challengeId,
       nonce,
-      actions: ['CENTER', ...turns],
-      durationSeconds: 4,
+      actions: ['CENTER', 'BLINK', ...turns],
+      durationSeconds: CHALLENGE_TTL_MS / 1000,
       expiresAt: new Date(expiresAt).toISOString(),
     };
   }
 
-  consume({ challengeId, nonce, documentId, organizationId, userId }) {
+  inspect({ challengeId, nonce, documentId, organizationId, userId, versionId }, final = false) {
     const entry = this.pending.get(challengeId);
     if (!entry) return { ok: false, reasonCode: 'CHALLENGE_UNKNOWN_OR_USED' };
-
-    // A submission consumes the challenge even when its proof is malformed.
-    this.pending.delete(challengeId);
-    this._expireEntries();
-
-    if (entry.expiresAt < Date.now()) return { ok: false, reasonCode: 'CHALLENGE_EXPIRED' };
-    if (entry.documentId !== documentId || entry.organizationId !== organizationId || entry.userId !== (userId || null)) {
+    if (entry.versionId !== versionId || entry.documentId !== documentId || entry.organizationId !== organizationId || entry.userId !== (userId || null)) {
       return { ok: false, reasonCode: 'CHALLENGE_CONTEXT_MISMATCH' };
     }
     if (!this._constantTimeHashEquals(entry.nonceHash, nonce)) {
       return { ok: false, reasonCode: 'CHALLENGE_NONCE_INVALID' };
     }
-    return { ok: true, actions: entry.actions };
+    const late = Date.now() - entry.expiresAt;
+    // Grace is for saving an already terminal result or a timeout, never new frames.
+    if (late >= (final ? 15000 : 0)) return { ok: false, reasonCode: 'CHALLENGE_EXPIRED' };
+    return { ok: true, entry, expired: late >= 0 };
+  }
+
+  consume(context, final = false) {
+    const result = this.inspect(context, final);
+    if (result.ok) this.pending.delete(context.challengeId);
+    else if (!final) this.close(context.challengeId);
+    return result;
   }
 
   claimVideoSequence(videoBuffer) {
@@ -76,7 +101,7 @@ export class LivenessChallengeService {
   _expireEntries() {
     const now = Date.now();
     for (const [key, value] of this.pending) {
-      if (value.expiresAt <= now) this.pending.delete(key);
+      if (value.expiresAt + 15000 <= now) this.pending.delete(key);
     }
     for (const [key, expiresAt] of this.seenSequences) {
       if (expiresAt <= now) this.seenSequences.delete(key);
@@ -84,7 +109,9 @@ export class LivenessChallengeService {
   }
 }
 
-export const livenessChallengeService = new LivenessChallengeService();
+export const livenessChallengeService = new LivenessChallengeService(entry => {
+  if (entry.sequence) void aiClient.guided('cancel', entry).catch(() => {});
+});
 
 // MediaRecorder includes MIME parameters such as codecs=vp8 before the payload.
 // Buffer.from tolerates non-base64 characters and stops at "=", so decoding

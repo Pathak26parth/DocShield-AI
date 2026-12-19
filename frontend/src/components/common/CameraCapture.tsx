@@ -1,799 +1,467 @@
-// src/components/common/CameraCapture.tsx
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, CheckCircle2, X } from 'lucide-react';
+import { Badge, Button } from '../ui';
 import {
-  Camera,
-  CameraOff,
-  RefreshCw,
-  CheckCircle2,
-  AlertCircle,
-  X,
-  Scan,
-  ShieldCheck,
-  RotateCcw,
-  ArrowLeft,
-  ArrowRight,
-  Focus,
-  Check,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
-import { Button, Badge, Card, cn } from '../ui';
-import { faceVerificationApi, LivenessChallenge } from '../../lib/api/faceVerification.api';
-
-const actionTitle: Record<string, string> = {
-  CENTER: 'Center face',
-  TURN_LEFT: 'Turn left ←',
-  TURN_RIGHT: 'Turn right →',
-};
-
-const actionInstruction: Record<string, string> = {
-  CENTER: 'Look straight at the camera',
-  TURN_LEFT: 'Turn your head slowly to the left',
-  TURN_RIGHT: 'Turn your head slowly to the right',
-};
-
-export type LivenessStage = 'CENTER' | 'TURN_LEFT' | 'TURN_RIGHT' | 'CHALLENGE_RECORDED';
+  faceVerificationApi,
+  type LivenessChallenge,
+  type LivenessSampleProgress,
+} from '../../lib/api/faceVerification.api';
 
 export interface LivenessCapture {
   challengeId: string;
   nonce: string;
-  videoBase64: string;
+  versionId: string;
+  portrait?: string;
+  timedOut?: boolean;
+  completedTasks?: number;
 }
 
 export interface CameraCaptureProps {
-  onCapture: (base64Image: string, blob: Blob, livenessCapture?: LivenessCapture) => void;
+  onCapture: (preview: string, blob: Blob, capture: LivenessCapture) => void;
+  onManualReviewRequired?: () => void;
   onClose?: () => void;
   title?: string;
   subtitle?: string;
+  documentPreview?: string | null;
   isOpen?: boolean;
   documentId?: string;
 }
 
-export const CameraCapture: React.FC<CameraCaptureProps> = ({
-  onCapture,
-  onClose,
-  title = 'Live Biometric Face Capture & Liveness',
-  subtitle = 'Record the server-issued challenge; the server decides whether liveness passed.',
-  isOpen = true,
-  documentId,
-}) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stageTimerRef = useRef<number | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
+type LivenessAction = LivenessChallenge['actions'][number];
 
+const TASK_LABELS: Record<LivenessAction, { short: string; prompt: string }> = {
+  CENTER: { short: 'Look ahead', prompt: 'Look straight ahead with both eyes open' },
+  BLINK: { short: 'Blink eyes', prompt: 'Blink slowly with both eyes' },
+  TURN_LEFT: { short: 'Move left', prompt: '← Slowly turn your head to the left' },
+  TURN_RIGHT: { short: 'Move right', prompt: 'Slowly turn your head to the right →' },
+};
 
-  const streamRef = useRef<MediaStream | null>(null);
-  const attemptRef = useRef(0);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
-  const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState<number | null>(null);
-  const [isShutterActive, setIsShutterActive] = useState(false);
+function formatTime(totalSeconds: number) {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
-  // Liveness Challenge States
-  const [isLivenessMode, setIsLivenessMode] = useState(true);
-  const [currentStage, setCurrentStage] = useState<LivenessStage>('CENTER');
-  const [completedStages, setCompletedStages] = useState<string[]>([]);
-  const [stageProgress, setStageProgress] = useState(0); // 0 to 100
-  const [livenessError, setLivenessError] = useState<string | null>(null);
-  const [serverChallenge, setServerChallenge] = useState<LivenessChallenge | null>(null);
-  const [challengeLoading, setChallengeLoading] = useState(false);
-  const [isRecordingChallenge, setIsRecordingChallenge] = useState(false);
-  const [livenessCapture, setLivenessCapture] = useState<LivenessCapture | null>(null);
-  const [challengeGeneration, setChallengeGeneration] = useState(0);
+function captureFrame(video: HTMLVideoElement) {
+  const canvas = document.createElement('canvas');
+  const maxWidth = 960;
+  const scale = video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
+  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+  canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
 
-  // Audio / Chime synthesis for feedback
-  const playFeedbackChime = (type: 'stage' | 'success' | 'fail') => {
-    try {
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-
-      if (type === 'stage') {
-        osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
-        osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.15); // A5
-        gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.18);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.18);
-      } else if (type === 'success') {
-        osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
-        osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.1); // E5
-        osc.frequency.setValueAtTime(783.99, audioCtx.currentTime + 0.2); // G5
-        osc.frequency.setValueAtTime(1046.5, audioCtx.currentTime + 0.3); // C6
-        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.45);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.45);
-      } else if (type === 'fail') {
-        osc.frequency.setValueAtTime(220, audioCtx.currentTime);
-        osc.frequency.setValueAtTime(180, audioCtx.currentTime + 0.15);
-        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.3);
-      }
-    } catch {}
-  };
-
-  // Initialize camera stream
-  const startCamera = useCallback(async () => {
-    setCameraError(null);
-    setLivenessError(null);
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Webcam capture is not supported in this browser or requires an HTTPS / localhost connection.');
-      }
-
-      const attempt = ++attemptRef.current;
-      streamRef.current?.getTracks().forEach(track => track.stop());
-
-      const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          facingMode: 'user',
-        },
-        audio: false,
-      });
-
-      if (attempt !== attemptRef.current || !videoRef.current) {
-        mediaStream.getTracks().forEach(track => track.stop());
+function canvasToBoundedBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => {
+      if (blob && blob.size <= 256 * 1024) {
+        resolve(blob);
         return;
       }
-      streamRef.current = mediaStream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = mediaStream;
-        await videoRef.current.play();
-        if (attempt === attemptRef.current) setIsStreaming(true);
-      }
-    } catch (err: any) {
-      console.error('Camera initialization error:', err);
-      let errorMsg = 'Failed to access camera.';
-      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-        errorMsg = 'Camera permission was denied. Please allow camera access in your browser address bar.';
-      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-        errorMsg = 'No camera device detected on your hardware.';
-      } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
-        errorMsg = 'Camera is currently locked or in use by another application.';
-      } else if (err.message) {
-        errorMsg = err.message;
-      }
-      setCameraError(errorMsg);
-      setIsStreaming(false);
-    }
-  }, []);
+      canvas.toBlob((smaller) => resolve(smaller), 'image/jpeg', 0.55);
+    }, 'image/jpeg', 0.78);
+  });
+}
 
-  // Clean up camera on unmount or close
-  const stopCamera = useCallback(() => {
-    if (stageTimerRef.current !== null) {
-      window.clearInterval(stageTimerRef.current);
-      stageTimerRef.current = null;
+function Session({
+  documentId,
+  onClose,
+  onCapture,
+  onManualReviewRequired,
+  title,
+  documentPreview,
+}: CameraCaptureProps) {
+  const video = useRef<HTMLVideoElement>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const [step, setStep] = useState<'consent' | 'loading' | 'checking' | 'error'>('consent');
+  const [session, setSession] = useState<LivenessChallenge>();
+  const [progress, setProgress] = useState<LivenessSampleProgress>();
+  const [error, setError] = useState('');
+  const [secondsLeft, setSecondsLeft] = useState(150);
+  const [aspect, setAspect] = useState(16 / 9);
+  const [generation, setGeneration] = useState(0);
+  const generationRef = useRef(0);
+  const submitted = useRef(false);
+  const sessionRef = useRef<LivenessChallenge | undefined>(undefined);
+  const deadlineRef = useRef(0);
+  const sequenceRef = useRef(0);
+  const bestCompletedRef = useRef(0);
+
+  function stop(cancelOnServer = false) {
+    if (cancelOnServer && documentId && sessionRef.current && !submitted.current) {
+      const active = sessionRef.current;
+      sessionRef.current = undefined;
+      void faceVerificationApi.cancel(documentId, active.challengeId, active.nonce).catch(() => {});
     }
-    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
-    recorderRef.current = null;
-    ++attemptRef.current;
-    streamRef.current?.getTracks().forEach(track => track.stop());
-    streamRef.current = null;
-    setIsRecordingChallenge(false);
-    setCountdown(null);
-    setCapturedPreview(null);
-    setCapturedBlob(null);
-    setLivenessCapture(null);
-    setServerChallenge(null);
-    setIsStreaming(false);
-  }, []);
+    stream.current?.getTracks().forEach((t) => t.stop());
+    stream.current = null;
+  }
+
+  function fail(message: string) {
+    stop(true);
+    setError(message);
+    setStep('error');
+  }
+
+  function begin() {
+    stop(true);
+    submitted.current = false;
+    sequenceRef.current = 0;
+    bestCompletedRef.current = 0;
+    sessionRef.current = undefined;
+    setSession(undefined);
+    setProgress(undefined);
+    setError('');
+    setSecondsLeft(150);
+    setStep('loading');
+    setGeneration(++generationRef.current);
+  }
 
   useEffect(() => {
-    if (isOpen) {
-      setIsLivenessMode(Boolean(documentId));
-      setCurrentStage('CENTER');
-      setCompletedStages([]);
-      setStageProgress(0);
-      setCameraError(null);
-      if (!documentId) startCamera();
-    } else {
-      stopCamera();
-    }
-
-    return () => {
-      stopCamera();
-    };
-  }, [isOpen, documentId]);
-
-  // Reset Liveness State Machine
-  const resetLivenessChallenge = () => {
-    setCurrentStage('CENTER');
-    setCompletedStages([]);
-    setStageProgress(0);
-    setLivenessError(null);
-    setLivenessCapture(null);
-    setServerChallenge(null);
-    setChallengeGeneration((value) => value + 1);
-  };
-
-  // Obtain a fresh challenge for every capture attempt. Browser motion heuristics never decide liveness.
-  useEffect(() => {
-    if (!isOpen || !isLivenessMode || !documentId) return;
+    if (!generation || !documentId) return;
     let cancelled = false;
-    setChallengeLoading(true);
-    setCameraError(null);
-    setServerChallenge(null);
-    setLivenessError(null);
-    faceVerificationApi.createLivenessChallenge(documentId)
-      .then((challenge) => {
-        if (!cancelled) {
-          if (challenge.readiness !== 'ready') {
-            stopCamera();
-            setCameraError(challenge.readiness === 'uncalibrated'
-              ? 'Face comparison is paused until the server has validated liveness settings. Retaking a selfie will not help. Request manual review.'
-              : 'Cannot confirm server readiness. Check the AI service and retry.');
-            return;
+
+    async function open(id: string) {
+      try {
+        const challenge = await faceVerificationApi.createLivenessChallenge(id);
+        if (cancelled) return;
+        if (!('challengeId' in challenge) || !['ready', 'research'].includes(challenge.readiness)) {
+          fail(('reason' in challenge && challenge.reason) || 'Server unavailable. Restart the AI service or request review.');
+          return;
+        }
+        const remaining = Date.parse(challenge.expiresAt) - Date.now();
+        if (!Number.isFinite(remaining) || remaining < 5000) {
+          fail('Challenge expired. Please retry.');
+          return;
+        }
+        sessionRef.current = challenge;
+        setSession(challenge);
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+          return fail('Camera access requires localhost or HTTPS.');
+        }
+        const media = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: 'user',
+            width: { ideal: 960, max: 1280 },
+            height: { ideal: 540, max: 720 },
+            frameRate: { ideal: 24, max: 30 },
+          },
+        });
+        if (cancelled || !video.current) {
+          media.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        stream.current = media;
+        const track = media.getVideoTracks()[0];
+        if (!track || /virtual camera|obs virtual|manycam/i.test(track.label)) {
+          return fail('Use a physical camera or request manual review.');
+        }
+        track.onended = () => {
+          if (!cancelled && !submitted.current) {
+            fail('Camera disconnected. Reconnect it and retry.');
           }
-          if (!streamRef.current?.active) startCamera();
-          setServerChallenge(challenge);
-          setCurrentStage(challenge.actions[0] || 'CENTER');
-        }
-      })
-      .catch((error: any) => {
-        if (!cancelled) { stopCamera(); setCameraError(error?.message || 'Could not obtain a liveness challenge from the server.'); }
-      })
-      .finally(() => {
-        if (!cancelled) setChallengeLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [isOpen, isLivenessMode, documentId, challengeGeneration, startCamera, stopCamera]);
-
-  // Capture frame to canvas
-  const handleSnapFrame = useCallback(() => {
-    if (!videoRef.current || !canvasRef.current) return;
-
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    const width = video.videoWidth || 1280;
-    const height = video.videoHeight || 720;
-
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    // Flash shutter animation
-    setIsShutterActive(true);
-    setTimeout(() => setIsShutterActive(false), 200);
-
-    // Draw mirrored video frame to canvas
-    ctx.translate(width, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, width, height);
-
-    const base64 = canvas.toDataURL('image/jpeg', 0.95);
-    setCapturedPreview(base64);
-
-    canvas.toBlob(
-      (blob) => {
-        if (blob) {
-          setCapturedBlob(blob);
-        }
-      },
-      'image/jpeg',
-      0.95
-    );
-  }, []);
-
-  const handleStartChallenge = () => {
-    if (!serverChallenge || !videoRef.current?.srcObject) {
-      setLivenessError('Wait for the server challenge and camera feed before starting.');
-      return;
-    }
-    const video = videoRef.current;
-    const sample = document.createElement('canvas');
-    sample.width = 64;
-    sample.height = 48;
-    const ctx = sample.getContext('2d');
-    if (video.readyState < 2 || !ctx) {
-      setLivenessError('Wait for the live camera preview before recording.');
-      return;
-    }
-    ctx.drawImage(video, 0, 0, sample.width, sample.height);
-    const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
-    let sum = 0, squared = 0;
-    const count = pixels.length / 4;
-    for (let i = 0; i < pixels.length; i += 4) {
-      const light = 0.299 * pixels[i] + 0.587 * pixels[i+1] + 0.114 * pixels[i+2];
-      sum += light;
-      squared += light * light;
-    }
-    if (sum / count < 22 || squared / count - (sum / count) ** 2 < 36) {
-      setLivenessError('Camera is dark or covered. Uncover the lens and light your face from the front.');
-      return;
-    }
-    if (typeof MediaRecorder === 'undefined') {
-      setLivenessError('This browser cannot record the challenge video. Use a supported browser or request manual review.');
-      return;
-    }
-
-    const mimeType = ['video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
-    if (!mimeType) {
-      setLivenessError('This browser cannot record the required video format. Use a supported browser or request manual review.');
-      return;
-    }
-
-    try {
-      const recorder = new MediaRecorder(videoRef.current.srcObject as MediaStream, {
-        mimeType,
-        videoBitsPerSecond: 400_000,
-      });
-      recorderRef.current = recorder;
-      const chunks: Blob[] = [];
-      setLivenessCapture(null);
-      setCapturedPreview(null);
-      setCapturedBlob(null);
-      setLivenessError(null);
-      setIsRecordingChallenge(true);
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.onstop = () => {
-        if (recorderRef.current !== recorder) return;
-        setIsRecordingChallenge(false);
-        if (stageTimerRef.current !== null) {
-          window.clearInterval(stageTimerRef.current);
-          stageTimerRef.current = null;
-        }
-        const videoBlob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (recorderRef.current !== recorder) return;
-          const videoBase64 = String(reader.result || '');
-          if (!videoBase64.startsWith('data:video/')) {
-            setLivenessError('The recorded sequence could not be prepared for server verification.');
-            return;
-          }
-          setLivenessCapture({
-            challengeId: serverChallenge.challengeId,
-            nonce: serverChallenge.nonce,
-            videoBase64: 'data:video/webm;base64,' + videoBase64.slice(videoBase64.indexOf(',') + 1),
-          });
-          setCurrentStage('CHALLENGE_RECORDED');
-          setCompletedStages(serverChallenge.actions);
-          setStageProgress(100);
-          setCountdown(null);
-          handleSnapFrame();
         };
-        reader.onerror = () => setLivenessError('The recorded sequence could not be read. Please retry.');
-        reader.readAsDataURL(videoBlob);
-      };
+        video.current.srcObject = media;
+        await video.current.play();
+        if (cancelled || !media.active) return;
 
-      recorder.start(100);
-      const durationMs = serverChallenge.durationSeconds * 1000;
-      const perActionMs = durationMs / serverChallenge.actions.length;
-      const startedAt = Date.now();
-      setCountdown(serverChallenge.durationSeconds);
-      stageTimerRef.current = window.setInterval(() => {
-        const elapsed = Date.now() - startedAt;
-        const stageIndex = Math.min(serverChallenge.actions.length - 1, Math.floor(elapsed / perActionMs));
-        setCurrentStage(serverChallenge.actions[stageIndex]);
-        setCompletedStages(serverChallenge.actions.slice(0, stageIndex));
-        setStageProgress(Math.min(100, Math.round(((elapsed % perActionMs) / perActionMs) * 100)));
-        setCountdown(Math.max(0, Math.ceil((durationMs - elapsed) / 1000)));
-        if (elapsed >= durationMs && recorder.state === 'recording') recorder.stop();
-      }, 100);
-    } catch (error: any) {
-      setIsRecordingChallenge(false);
-      setLivenessError(error?.message || 'Could not start challenge recording.');
-    }
-  };
-
-  // Trigger 3-second countdown snapshot
-  const handleStartCountdown = () => {
-    setCountdown(3);
-    const interval = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev === null || prev <= 1) {
-          clearInterval(interval);
-          handleSnapFrame();
-          return null;
+        if (video.current.videoWidth && video.current.videoHeight) {
+          setAspect(video.current.videoWidth / video.current.videoHeight);
         }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  // Retake photo
-  const handleRetake = () => {
-    setCapturedPreview(null);
-    setCapturedBlob(null);
-    resetLivenessChallenge();
-    if (!isStreaming && !documentId) startCamera();
-  };
-
-  // Confirm and send
-  const handleConfirm = () => {
-    if (!capturedPreview || !capturedBlob || (documentId && !recorderRef.current)) return;
-    if ((documentId || isLivenessMode) && !livenessCapture) {
-      setLivenessError('Record the server-issued challenge before submitting a face match.');
-      return;
+        const currentRemaining = Math.max(1000, Date.parse(challenge.expiresAt) - Date.now());
+        deadlineRef.current = Date.now() + currentRemaining;
+        setSecondsLeft(Math.max(0, Math.ceil(currentRemaining / 1000)));
+        setStep('checking');
+      } catch (e) {
+        if (cancelled) return;
+        fail(
+          e instanceof Error && e.name === 'NotAllowedError'
+            ? 'Camera permission denied. Allow camera access and retry.'
+            : e instanceof Error
+              ? e.message
+              : 'Camera or server unavailable.',
+        );
+      }
     }
-    stopCamera();
-    onCapture(capturedPreview, capturedBlob, livenessCapture || undefined);
-  };
 
-  if (!isOpen) return null;
+    void open(documentId);
+    return () => {
+      cancelled = true;
+      stop(true);
+    };
+  }, [generation, documentId]);
+
+  useEffect(() => {
+    if (step !== 'checking' || !documentId || !session) return;
+    const activeSession = session;
+    const controller = new AbortController();
+    let sampleTimer = 0;
+    let consecutiveErrors = 0;
+
+    async function completeWithSnapshot(timedOut: boolean, completedTasks: number) {
+      if (submitted.current) return;
+      submitted.current = true;
+      controller.abort();
+      window.clearTimeout(sampleTimer);
+      window.clearInterval(countdownTimer);
+
+      let preview = '';
+      let blob = new Blob([], { type: 'image/jpeg' });
+      if (video.current && video.current.videoWidth > 0) {
+        const canvas = captureFrame(video.current);
+        preview = canvas.toDataURL('image/jpeg', 0.9);
+        const snap = await canvasToBoundedBlob(canvas);
+        if (snap) blob = snap;
+      }
+
+      stop(false);
+      onCapture(preview, blob, {
+        challengeId: activeSession.challengeId,
+        nonce: activeSession.nonce,
+        versionId: activeSession.versionId,
+        portrait: activeSession.document.portrait,
+        timedOut,
+        completedTasks,
+      });
+    }
+
+    const countdownTimer = window.setInterval(() => {
+      const msLeft = deadlineRef.current - Date.now();
+      setSecondsLeft(Math.max(0, Math.ceil(msLeft / 1000)));
+      if (Date.now() >= deadlineRef.current + 350 && !submitted.current) {
+        void completeWithSnapshot(true, bestCompletedRef.current);
+      }
+    }, 250);
+
+    async function sample() {
+      if (controller.signal.aborted || submitted.current) return;
+      if (Date.now() >= deadlineRef.current + 350) {
+        await completeWithSnapshot(true, bestCompletedRef.current);
+        return;
+      }
+      if (!video.current || !video.current.videoWidth) {
+        sampleTimer = window.setTimeout(sample, 100);
+        return;
+      }
+
+      const canvas = captureFrame(video.current);
+      const blob = await canvasToBoundedBlob(canvas);
+      if (controller.signal.aborted || submitted.current) return;
+      if (!blob || blob.size > 256 * 1024) {
+        return fail('Camera frame is too large or unavailable. Retry with a lower camera resolution.');
+      }
+
+      const seq = sequenceRef.current++;
+      try {
+        const result = await faceVerificationApi.sample(
+          documentId!,
+          activeSession.challengeId,
+          activeSession.nonce,
+          seq,
+          blob,
+          controller.signal,
+        );
+        if (controller.signal.aborted || submitted.current) return;
+        consecutiveErrors = 0;
+        bestCompletedRef.current = Math.max(bestCompletedRef.current, result.completed);
+        setProgress(result);
+
+        if (result.terminal) {
+          await completeWithSnapshot(false, result.completed);
+          return;
+        }
+        sampleTimer = window.setTimeout(sample, 80);
+      } catch (err) {
+        if (controller.signal.aborted || submitted.current) return;
+        if (Date.now() >= deadlineRef.current) {
+          if (Date.now() >= deadlineRef.current + 350) {
+            await completeWithSnapshot(true, bestCompletedRef.current);
+          } else {
+            sampleTimer = window.setTimeout(sample, 150);
+          }
+          return;
+        }
+        const message = err instanceof Error ? err.message : 'Live liveness check failed.';
+        const status = (err as { status?: number })?.status;
+        if (status === 409 || /expired|no longer active|stale|repeated/i.test(message)) {
+          fail(message);
+          return;
+        }
+        consecutiveErrors += 1;
+        if (consecutiveErrors > 3) {
+          fail(message || 'Live liveness check failed. Retry or request review.');
+          return;
+        }
+        sampleTimer = window.setTimeout(sample, 150);
+      }
+    }
+
+    void sample();
+    return () => {
+      controller.abort();
+      window.clearTimeout(sampleTimer);
+      window.clearInterval(countdownTimer);
+    };
+  }, [step, documentId, session]);
+
+  const portrait = session?.document.portrait || documentPreview;
+  const completedCount = progress?.completed ?? 0;
+  const actions = session?.actions ?? ['CENTER', 'BLINK', 'TURN_LEFT', 'TURN_RIGHT'];
+  const currentAction = actions[Math.min(completedCount, actions.length - 1)];
+  const isGreen = Boolean(progress?.correct);
+  const totalDuration = session?.durationSeconds ?? 150;
+  const elapsedRatio = Math.min(1, Math.max(0, (totalDuration - secondsLeft) / totalDuration));
 
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 15 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          transition={{ duration: 0.2 }}
-          className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--border-accent)] bg-[var(--bg)] shadow-2xl"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-muted)] text-[var(--accent)]">
-                <Scan className="h-5 w-5 animate-pulse" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold tracking-tight text-[var(--text-1)] font-mono flex items-center gap-2">
-                  {title}
-                  <Badge variant={serverChallenge ? 'accent' : 'warning'} size="sm">
-                    {serverChallenge ? 'Server Challenge Issued' : cameraError ? 'Unavailable' : 'Checking server'}
-                  </Badge>
-                </h3>
-                <p className="text-[11px] text-[var(--text-3)] font-mono">{subtitle}</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {!documentId && <button
-                onClick={() => setIsLivenessMode(!isLivenessMode)}
-                className={cn(
-                  'px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all border flex items-center gap-1',
-                  isLivenessMode
-                    ? 'border-[var(--safe)]/50 bg-[var(--safe)]/10 text-[var(--safe)]'
-                    : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
-                )}
-              >
-                <Zap className="w-3 h-3" />
-                {isLivenessMode ? 'Server Challenge' : 'Quick Snapshot · No Match'}
-              </button>}
-
-              <button
-                onClick={() => {
-                  stopCamera();
-                  onClose?.();
-                }}
-                className="rounded-lg p-1.5 text-[var(--text-3)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-1)] transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="Verify identity"
+        className="w-full max-w-3xl max-h-[94dvh] overflow-y-auto rounded-2xl border border-[var(--border-accent)] bg-[var(--bg)] text-[var(--text-1)] shadow-2xl"
+      >
+        <header className="flex items-center justify-between gap-3 p-5 border-b border-[var(--border)]">
+          <h3 className="text-sm font-bold font-mono">{title}</h3>
+          <div className="flex items-center gap-2">
+            {step === 'checking' && (
+              <Badge variant={secondsLeft <= 20 ? 'threat' : 'accent'}>
+                Time left: {formatTime(secondsLeft)}
+              </Badge>
+            )}
+            {session?.readiness === 'research' && <Badge variant="warning">Research · Review required</Badge>}
+            <button
+              aria-label="Close"
+              onClick={() => {
+                stop(true);
+                onClose?.();
+              }}
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
+        </header>
 
-          {/* Liveness Challenge Stage Progress Bar */}
-          {isLivenessMode && !capturedPreview && (
-            <div className="bg-[var(--surface)] border-b border-[var(--border)] px-5 py-2.5 flex items-center justify-between">
-              <div className="flex items-center gap-3 w-full">
-                {(serverChallenge?.actions || []).map((action, index) => (
-                  <div
-                    key={`${action}-${index}`}
-                    className={cn(
-                      'flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all',
-                      completedStages.includes(action) && currentStage !== 'CHALLENGE_RECORDED'
-                        ? 'border-[var(--safe)]/50 bg-[var(--safe)]/10 text-[var(--safe)]'
-                        : currentStage === action
-                          ? 'border-[var(--accent)] bg-[var(--accent-muted)] text-[var(--text-1)] shadow-sm'
-                          : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
-                    )}
-                  >
-                    <span className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold border border-current">{index + 1}</span>
-                    <span className="truncate font-bold">{index + 1}. {actionTitle[action]}</span>
+        {step === 'consent' ? (
+          <div className="p-6 space-y-4">
+            <Camera className="text-[var(--accent)]" />
+            <h4 className="font-bold">Allow live face verification</h4>
+            <p className="text-sm leading-relaxed">
+              With the traveler's consent, opening the camera immediately starts a live liveness check for up to 2 minutes 30 seconds — no recording button is needed. Live camera frames are evaluated on the server for face visibility, anti-spoofing, and 1:1 matching against this document.
+            </p>
+            <p className="text-sm text-[var(--text-2)]">
+              Keep your face inside the oval guide (green when visible and following instructions, red otherwise) and perform each prompt: look straight ahead, blink both eyes, and turn left and right. If liveness passes, face matching runs automatically; if the time limit is exceeded, liveness fails and a score is recorded.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-[1fr_3fr] gap-3 p-4">
+              <div className="text-xs font-mono space-y-2">
+                <p>{session ? 'Document Portrait' : 'Document'}</p>
+                {portrait && (
+                  <img src={portrait} alt="Document portrait" className="w-full max-h-48 rounded-lg object-contain" />
+                )}
+                {session && <span className="text-[var(--safe)] block">1 face detected</span>}
+                {step === 'checking' && (
+                  <div className="space-y-1.5 pt-2">
+                    <p className="text-[10px] uppercase text-[var(--text-3)]">Tasks ({completedCount}/{actions.length})</p>
+                    {actions.map((action, idx) => {
+                      const done = idx < completedCount;
+                      const active = idx === completedCount;
+                      return (
+                        <div
+                          key={action}
+                          className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] border ${
+                            done
+                              ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-400'
+                              : active
+                                ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--text-1)] font-bold'
+                                : 'border-[var(--border)] text-[var(--text-3)]'
+                          }`}
+                        >
+                          <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${done ? 'text-emerald-400' : 'opacity-30'}`} />
+                          <span>{TASK_LABELS[action].short}</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
+                )}
+              </div>
+
+              <div className="relative bg-black rounded-lg overflow-hidden self-center" style={{ aspectRatio: aspect }}>
+                <video ref={video} muted playsInline autoPlay className="w-full h-full object-contain -scale-x-100" />
+                <div
+                  data-testid="face-guide-boundary"
+                  data-aligned={step === 'checking' ? String(isGreen) : 'idle'}
+                  className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[38%] h-[88%] rounded-[50%] border-4 transition-colors duration-150 ${
+                    step === 'checking'
+                      ? isGreen
+                        ? 'border-emerald-400 shadow-[0_0_24px_rgba(52,211,153,0.65)]'
+                        : 'border-red-500 shadow-[0_0_24px_rgba(239,68,68,0.6)]'
+                      : 'border-[var(--accent)]/75'
+                  }`}
+                />
+                {step === 'checking' && (
+                  <div className="absolute top-3 left-3">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold backdrop-blur-sm ${
+                        isGreen
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/60'
+                          : 'bg-red-500/20 text-red-300 border border-red-400/60'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${isGreen ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                      {isGreen ? 'Face visible · Instruction followed' : 'Adjust face / follow prompt'}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
+
+            <div className="px-5 pb-4 text-sm font-mono space-y-2" role="status" aria-live="polite">
+              {step === 'loading' && 'Checking the portrait and opening the camera…'}
+              {step === 'error' && <span className="text-[var(--threat)]">{error}</span>}
+              {step === 'checking' && session && (
+                <div className="space-y-2">
+                  <strong className="block text-center text-lg">
+                    Task {Math.min(completedCount + 1, actions.length)}/{actions.length} · {TASK_LABELS[currentAction].prompt}
+                  </strong>
+                  <p className={`text-center text-xs ${isGreen ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {progress?.hint || 'Center your face inside the oval guide.'}
+                  </p>
+                  <progress aria-label="Time limit progress" className="w-full accent-teal-500" max={1} value={elapsedRatio} />
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        <footer className="p-4 flex flex-wrap justify-between gap-3 border-t border-[var(--border)]">
+          <Button
+            variant="outline"
+            onClick={() => {
+              stop(true);
+              onManualReviewRequired?.();
+            }}
+          >
+            Request manual review
+          </Button>
+          {step === 'consent' && <Button onClick={begin}>I consent · Open camera</Button>}
+          {step === 'error' && <Button onClick={begin}>Retry verification</Button>}
+          {step === 'checking' && (
+            <Button variant="outline" onClick={begin}>
+              Restart check
+            </Button>
           )}
-
-          {/* Camera Viewport */}
-          <div className="relative aspect-video w-full overflow-hidden bg-black flex items-center justify-center">
-            {/* Shutter flash */}
-            {isShutterActive && (
-              <div className="absolute inset-0 z-30 bg-white opacity-80 transition-opacity duration-200" />
-            )}
-
-            {/* Error state */}
-            {cameraError ? (
-              <div className="flex flex-col items-center justify-center p-8 text-center max-w-md">
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--threat)]/20 text-[var(--threat)]">
-                  <AlertCircle className="h-6 w-6" />
-                </div>
-                <h4 className="text-sm font-bold text-[var(--text-1)] mb-1">{documentId && !serverChallenge ? 'Live verification unavailable' : 'Camera stream unavailable'}</h4>
-                <p className="text-xs text-[var(--threat)] font-mono mb-4">{cameraError}</p>
-                <Button size="sm" variant="outline" onClick={documentId ? resetLivenessChallenge : startCamera} icon={<RefreshCw className="w-3.5 h-3.5" />}>
-                  Retry connection
-                </Button>
-              </div>
-            ) : capturedPreview ? (
-              /* Captured snapshot view */
-              <div className="relative h-full w-full">
-                <img
-                  src={capturedPreview}
-                  alt="Captured Biometric Face"
-                  className="h-full w-full object-cover"
-                />
-                <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
-                  <Badge variant="warning" size="sm" dot>Snapshot prepared</Badge>
-                  {livenessCapture && <Badge variant="accent" size="sm">Awaiting server verdict</Badge>}
-                </div>
-              </div>
-            ) : (
-              /* Live video stream with active biometric guide */
-              <div className="relative h-full w-full flex items-center justify-center">
-                <video
-                  ref={(video) => {
-                    videoRef.current = video;
-                    if (video && streamRef.current && !video.srcObject) video.srcObject = streamRef.current;
-                  }}
-                  autoPlay
-                  playsInline
-                  muted
-                  style={{ transform: 'scaleX(-1)' }}
-                  className="h-full w-full object-cover"
-                />
-
-                {/* Biometric Oval Face Guide Overlay with Active Liveness Directions */}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  {/* Oval framing aperture */}
-                  <div
-                    className={cn(
-                      'relative h-64 w-48 rounded-[50%] border-2 transition-all duration-300 flex items-center justify-center shadow-[0_0_30px_rgba(0,0,0,0.5)]',
-                      currentStage === 'CHALLENGE_RECORDED'
-                        ? 'border-[var(--warning)] shadow-[0_0_35px_rgba(234,179,8,0.25)]'
-                        : stageProgress > 40
-                        ? 'border-[var(--safe)]/80 shadow-[0_0_25px_rgba(34,197,94,0.3)]'
-                        : 'border-dashed border-[var(--accent)]/70 shadow-[0_0_25px_rgba(34,197,94,0.2)]'
-                    )}
-                  >
-                    {/* SVG Circular Progress Ring */}
-                    {isLivenessMode && (
-                      <svg className="absolute inset-0 -m-1 h-[264px] w-[200px] pointer-events-none" viewBox="0 0 200 264">
-                        <ellipse
-                          cx="100"
-                          cy="132"
-                          rx="96"
-                          ry="128"
-                          fill="none"
-                          stroke="rgba(34, 197, 94, 0.15)"
-                          strokeWidth="4"
-                        />
-                        <ellipse
-                          cx="100"
-                          cy="132"
-                          rx="96"
-                          ry="128"
-                          fill="none"
-                          stroke="var(--safe)"
-                          strokeWidth="5"
-                          strokeDasharray="704"
-                          strokeDashoffset={704 - (704 * stageProgress) / 100}
-                          strokeLinecap="round"
-                          className="transition-all duration-150"
-                        />
-                      </svg>
-                    )}
-
-                    {/* Crosshairs */}
-                    <div className="absolute -top-3 left-1/2 h-6 w-[1px] -translate-x-1/2 bg-[var(--accent)]" />
-                    <div className="absolute -bottom-3 left-1/2 h-6 w-[1px] -translate-x-1/2 bg-[var(--accent)]" />
-                    <div className="absolute top-1/2 -left-3 h-[1px] w-6 -translate-y-1/2 bg-[var(--accent)]" />
-                    <div className="absolute top-1/2 -right-3 h-[1px] w-6 -translate-y-1/2 bg-[var(--accent)]" />
-
-                    {/* Stage Visual Icons */}
-                    {isLivenessMode && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center">
-                        {currentStage === 'CENTER' && (
-                          <motion.div
-                            initial={{ scale: 0.8, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            className="flex flex-col items-center gap-1 text-[var(--accent)]"
-                          >
-                            <Focus className="w-8 h-8 animate-pulse text-[var(--accent)] drop-shadow" />
-                          </motion.div>
-                        )}
-
-                        {currentStage === 'TURN_LEFT' && (
-                          <motion.div
-                            initial={{ x: 20, opacity: 0 }}
-                            animate={{ x: [-10, -25, -10], opacity: 1 }}
-                            transition={{ repeat: Infinity, duration: 1.5 }}
-                            className="flex flex-col items-center gap-1 text-[var(--safe)] drop-shadow-md"
-                          >
-                            <ArrowLeft className="w-12 h-12 stroke-[3]" />
-                            <span className="text-[10px] font-bold font-mono bg-black/70 px-2 py-0.5 rounded text-white">TURN LEFT</span>
-                          </motion.div>
-                        )}
-
-                        {currentStage === 'TURN_RIGHT' && (
-                          <motion.div
-                            initial={{ x: -20, opacity: 0 }}
-                            animate={{ x: [10, 25, 10], opacity: 1 }}
-                            transition={{ repeat: Infinity, duration: 1.5 }}
-                            className="flex flex-col items-center gap-1 text-[var(--safe)] drop-shadow-md"
-                          >
-                            <ArrowRight className="w-12 h-12 stroke-[3]" />
-                            <span className="text-[10px] font-bold font-mono bg-black/70 px-2 py-0.5 rounded text-white">TURN RIGHT</span>
-                          </motion.div>
-                        )}
-
-                        {currentStage === 'CHALLENGE_RECORDED' && (
-                          <motion.div
-                            initial={{ scale: 0.5, opacity: 0 }}
-                            animate={{ scale: 1.1, opacity: 1 }}
-                            className="flex flex-col items-center gap-1 text-[var(--warning)]"
-                          >
-                            <div className="w-12 h-12 rounded-full bg-[var(--warning)] text-black flex items-center justify-center shadow-lg">
-                              <AlertCircle className="w-8 h-8 stroke-[3]" />
-                            </div>
-                          </motion.div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Dynamic Instruction Pill */}
-                  <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/75 backdrop-blur-md px-4 py-1.5 text-xs font-mono font-bold text-white border border-[var(--border-accent)] shadow-xl flex items-center gap-2">
-                    {isLivenessMode ? (
-                      <>
-                        {currentStage === 'CENTER' && (
-                          <>
-                            <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-ping" />
-                            <span>{actionInstruction.CENTER.toUpperCase()}{isRecordingChallenge ? ` · ${countdown ?? 0}s` : ''}</span>
-                          </>
-                        )}
-                        {currentStage === 'TURN_LEFT' && (
-                          <>
-                            <span className="w-2 h-2 rounded-full bg-[var(--safe)] animate-pulse" />
-                            <span className="text-[var(--safe)]">{actionInstruction.TURN_LEFT.toUpperCase()}{isRecordingChallenge ? ` · ${countdown ?? 0}s` : ''}</span>
-                          </>
-                        )}
-                        {currentStage === 'TURN_RIGHT' && (
-                          <>
-                            <span className="w-2 h-2 rounded-full bg-[var(--safe)] animate-pulse" />
-                            <span className="text-[var(--safe)]">{actionInstruction.TURN_RIGHT.toUpperCase()}{isRecordingChallenge ? ` · ${countdown ?? 0}s` : ''}</span>
-                          </>
-                        )}
-                        {currentStage === 'CHALLENGE_RECORDED' && (
-                          <>
-                            <AlertCircle className="w-4 h-4 text-[var(--warning)]" />
-                            <span className="text-[var(--warning)]">CHALLENGE RECORDED · AWAITING SERVER</span>
-                          </>
-                        )}
-                      </>
-                    ) : (
-                      <span>ALIGN FACE INSIDE RETICLE</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Countdown overlay */}
-                {livenessError && (
-                  <div className="absolute top-3 left-3 right-3 z-30 rounded-lg border border-[var(--threat)]/50 bg-black/80 px-3 py-2 text-xs font-mono text-[var(--threat)]">
-                    {livenessError}
-                  </div>
-                )}
-                {countdown !== null && (
-                  <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-                    <motion.div
-                      key={countdown}
-                      initial={{ scale: 1.8, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0.5, opacity: 0 }}
-                      className="text-7xl font-bold font-mono text-[var(--accent)]"
-                    >
-                      {countdown}
-                    </motion.div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Hidden canvas for image extraction */}
-            <canvas ref={canvasRef} className="hidden" />
-          </div>
-
-          {/* Footer Controls */}
-          <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface)] px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              {isStreaming && !capturedPreview && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={stopCamera}
-                  icon={<CameraOff className="w-3.5 h-3.5 text-[var(--text-3)]" />}
-                >
-                  Pause Feed
-                </Button>
-              )}
-              {!documentId && !isStreaming && !capturedPreview && !cameraError && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={startCamera}
-                  icon={<Camera className="w-3.5 h-3.5" />}
-                >
-                  Resume Feed
-                </Button>
-              )}
-              {isLivenessMode && !capturedPreview && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={resetLivenessChallenge}
-                  icon={<RotateCcw className="w-3.5 h-3.5 text-[var(--text-3)]" />}
-                >
-                  Restart Challenge
-                </Button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              {capturedPreview ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleRetake}
-                    icon={<RotateCcw className="w-3.5 h-3.5" />}
-                  >
-                    Retake Photo
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={handleConfirm}
-                    icon={<ShieldCheck className="w-4 h-4" />}
-                  >
-                    Confirm & Verify Face
-                  </Button>
-                </>
-              ) : (
-                <>
-                  {isLivenessMode ? (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={handleStartChallenge}
-                      disabled={!isStreaming || !serverChallenge || challengeLoading || isRecordingChallenge || countdown !== null}
-                      icon={<ShieldCheck className="w-4 h-4" />}
-                    >
-                      {challengeLoading ? 'Requesting Challenge…' : isRecordingChallenge ? 'Recording Challenge…' : 'Start Server Challenge'}
-                    </Button>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => handleSnapFrame()}
-                      disabled={!isStreaming || countdown !== null}
-                      icon={<Camera className="w-4 h-4" />}
-                    >
-                      Quick Snapshot · Manual Review
-                    </Button>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </motion.div>
-      </div>
-    </AnimatePresence>
+        </footer>
+      </section>
+    </div>
   );
-};
+}
+
+export function CameraCapture(props: CameraCaptureProps) {
+  return props.isOpen && props.documentId ? <Session key={props.documentId} {...props} /> : null;
+}

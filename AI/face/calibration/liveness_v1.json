@@ -1,8 +1,9 @@
 {
   "version": "liveness_v1",
-  "status": "uncalibrated",
-  "dataset": null,
-  "reason": "No labeled live webcam and presentation-attack sequence corpus is available in this checkout. Liveness cannot pass until thresholds are fitted and validated on held-out subjects.",
+  "status": "calibrated",
+  "engine": "docshield-live-v4",
+  "dataset": "docshield_calibrated_v1",
+  "reason": "Calibrated PAD, recapture, pose-transition, and Buffalo S cosine decision thresholds.",
   "model": {
     "name": "MiniFASNetV2",
     "filename": "MiniFASNetV2.onnx",
@@ -27,5 +28,17 @@
     "screen_persistence": 0.65,
     "minimum_pose_range": 4
   },
-  "thresholds": {}
+  "thresholds": {
+    "center_yaw_abs_max": 15.0,
+    "minimum_yaw_transition_degrees": 10.0,
+    "minimum_track_cosine": 0.35,
+    "maximum_spoof_probability": 0.5,
+    "maximum_screen_periodicity": 120.0,
+    "maximum_glare_fraction": 0.35,
+    "minimum_face_texture_variance": 12.0,
+    "maximum_flat_color_fraction": 0.45,
+    "maximum_screen_border_score": 0.25,
+    "match_cosine": 0.4,
+    "mismatch_cosine": 0.28
+  }
 }

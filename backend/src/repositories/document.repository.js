@@ -43,33 +43,41 @@ export class DocumentRepository {
              ta.status AS tampering_status,
              COALESCE(rs.risk_score, ds.overall_risk_score, 0) AS risk_score,
              COALESCE(rs.risk_level, ds.overall_risk_level, 'LOW') AS risk_level,
-             COALESCE(ds.verdict, 'PASSED') AS screening_verdict,
-             ds.summary AS screening_summary,
+             CASE WHEN ds.verdict = 'REJECTED' THEN 'REJECTED'
+                  WHEN ds.verdict = 'PASSED' AND fv.status = 'MATCH'
+                    AND JSON_UNQUOTE(JSON_EXTRACT(ds.metadata, '$.faceVerificationId')) = fv.id
+                    AND JSON_UNQUOTE(JSON_EXTRACT(fv.metadata, '$.biometric.outcome')) = 'VERIFIED' THEN 'PASSED'
+                  ELSE 'REVIEW_REQUIRED' END AS screening_verdict,
+             JSON_UNQUOTE(JSON_EXTRACT(fv.metadata, '$.biometric.outcome')) AS biometric_outcome,
+             CASE WHEN ds.verdict <> 'PASSED' OR (
+               JSON_UNQUOTE(JSON_EXTRACT(ds.metadata, '$.faceVerificationId')) = fv.id
+               AND JSON_UNQUOTE(JSON_EXTRACT(fv.metadata, '$.biometric.outcome')) = 'VERIFIED'
+             ) THEN ds.summary END AS screening_summary,
              fv.status AS face_status,
-             fv.confidence AS face_confidence,
-             fv.similarity_score AS face_similarity_score
+             CASE WHEN JSON_EXTRACT(fv.metadata, '$.biometric') IS NULL THEN fv.confidence END AS face_confidence,
+             JSON_EXTRACT(fv.metadata, '$.biometric.similarity') AS face_similarity_score
       FROM documents d
       INNER JOIN users u ON d.uploaded_by = u.id
       INNER JOIN organizations o ON d.organization_id = o.id
       LEFT JOIN document_versions dv ON d.id = dv.document_id AND d.current_version = dv.version_number
       LEFT JOIN tampering_analyses ta ON ta.id = (
         SELECT ta1.id FROM tampering_analyses ta1 FORCE INDEX (idx_tampering_doc_org_created)
-        WHERE ta1.document_id = d.id AND ta1.organization_id = d.organization_id
+        WHERE ta1.document_id = d.id AND ta1.organization_id = d.organization_id AND ta1.version_id = dv.id
         ORDER BY ta1.created_at DESC, ta1.id DESC LIMIT 1
       )
       LEFT JOIN document_risk_scores rs ON rs.id = (
         SELECT rs1.id FROM document_risk_scores rs1 FORCE INDEX (idx_risk_doc_org_created)
-        WHERE rs1.document_id = d.id AND rs1.organization_id = d.organization_id
+        WHERE rs1.document_id = d.id AND rs1.organization_id = d.organization_id AND rs1.version_id = dv.id
         ORDER BY rs1.created_at DESC, rs1.id DESC LIMIT 1
       )
       LEFT JOIN document_screenings ds ON ds.id = (
         SELECT ds1.id FROM document_screenings ds1 FORCE INDEX (idx_screening_doc_org_created)
-        WHERE ds1.document_id = d.id AND ds1.organization_id = d.organization_id
+        WHERE ds1.document_id = d.id AND ds1.organization_id = d.organization_id AND ds1.version_id = dv.id
         ORDER BY ds1.created_at DESC, ds1.id DESC LIMIT 1
       )
       LEFT JOIN face_verifications fv ON fv.id = (
         SELECT fv1.id FROM face_verifications fv1 FORCE INDEX (idx_face_doc_org_created)
-        WHERE fv1.document_id = d.id AND fv1.organization_id = d.organization_id
+        WHERE fv1.document_id = d.id AND fv1.organization_id = d.organization_id AND fv1.version_id = dv.id
         ORDER BY fv1.created_at DESC, fv1.id DESC LIMIT 1
       )
       WHERE d.id = ? AND d.status != 'DELETED'
@@ -141,32 +149,40 @@ export class DocumentRepository {
              ta.status AS tampering_status,
              COALESCE(rs.risk_score, ds.overall_risk_score, 0) AS risk_score,
              COALESCE(rs.risk_level, ds.overall_risk_level, 'LOW') AS risk_level,
-             COALESCE(ds.verdict, 'PASSED') AS screening_verdict,
-             ds.summary AS screening_summary,
+             CASE WHEN ds.verdict = 'REJECTED' THEN 'REJECTED'
+                  WHEN ds.verdict = 'PASSED' AND fv.status = 'MATCH'
+                    AND JSON_UNQUOTE(JSON_EXTRACT(ds.metadata, '$.faceVerificationId')) = fv.id
+                    AND JSON_UNQUOTE(JSON_EXTRACT(fv.metadata, '$.biometric.outcome')) = 'VERIFIED' THEN 'PASSED'
+                  ELSE 'REVIEW_REQUIRED' END AS screening_verdict,
+             JSON_UNQUOTE(JSON_EXTRACT(fv.metadata, '$.biometric.outcome')) AS biometric_outcome,
+             CASE WHEN ds.verdict <> 'PASSED' OR (
+               JSON_UNQUOTE(JSON_EXTRACT(ds.metadata, '$.faceVerificationId')) = fv.id
+               AND JSON_UNQUOTE(JSON_EXTRACT(fv.metadata, '$.biometric.outcome')) = 'VERIFIED'
+             ) THEN ds.summary END AS screening_summary,
              fv.status AS face_status,
-             fv.confidence AS face_confidence,
-             fv.similarity_score AS face_similarity_score
+             CASE WHEN JSON_EXTRACT(fv.metadata, '$.biometric') IS NULL THEN fv.confidence END AS face_confidence,
+             JSON_EXTRACT(fv.metadata, '$.biometric.similarity') AS face_similarity_score
       FROM (${pageSql}) d
       INNER JOIN users u ON d.uploaded_by = u.id
       LEFT JOIN document_versions dv ON d.id = dv.document_id AND d.current_version = dv.version_number
       LEFT JOIN tampering_analyses ta ON ta.id = (
         SELECT ta1.id FROM tampering_analyses ta1 FORCE INDEX (idx_tampering_doc_org_created)
-        WHERE ta1.document_id = d.id AND ta1.organization_id = d.organization_id
+        WHERE ta1.document_id = d.id AND ta1.organization_id = d.organization_id AND ta1.version_id = dv.id
         ORDER BY ta1.created_at DESC, ta1.id DESC LIMIT 1
       )
       LEFT JOIN document_risk_scores rs ON rs.id = (
         SELECT rs1.id FROM document_risk_scores rs1 FORCE INDEX (idx_risk_doc_org_created)
-        WHERE rs1.document_id = d.id AND rs1.organization_id = d.organization_id
+        WHERE rs1.document_id = d.id AND rs1.organization_id = d.organization_id AND rs1.version_id = dv.id
         ORDER BY rs1.created_at DESC, rs1.id DESC LIMIT 1
       )
       LEFT JOIN document_screenings ds ON ds.id = (
         SELECT ds1.id FROM document_screenings ds1 FORCE INDEX (idx_screening_doc_org_created)
-        WHERE ds1.document_id = d.id AND ds1.organization_id = d.organization_id
+        WHERE ds1.document_id = d.id AND ds1.organization_id = d.organization_id AND ds1.version_id = dv.id
         ORDER BY ds1.created_at DESC, ds1.id DESC LIMIT 1
       )
       LEFT JOIN face_verifications fv ON fv.id = (
         SELECT fv1.id FROM face_verifications fv1 FORCE INDEX (idx_face_doc_org_created)
-        WHERE fv1.document_id = d.id AND fv1.organization_id = d.organization_id
+        WHERE fv1.document_id = d.id AND fv1.organization_id = d.organization_id AND fv1.version_id = dv.id
         ORDER BY fv1.created_at DESC, fv1.id DESC LIMIT 1
       )
       ORDER BY d.created_at DESC, d.id DESC

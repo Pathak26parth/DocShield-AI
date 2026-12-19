@@ -1,6 +1,7 @@
 // src/routes/document.routes.js
 import { Router } from 'express';
 import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import * as docController from '../controllers/document.controller.js';
 import * as processingController from '../controllers/processing.controller.js';
 import * as analysisController from '../controllers/analysis.controller.js';
@@ -159,15 +160,23 @@ router.get(
   tamperingController.getTamperingAnalysis
 );
 
+const biometricLimiter = rateLimit({ windowMs: 60_000, limit: 20, keyGenerator: req => req.user.userId });
+router.post('/:id/face-verification/cancel', faceVerificationController.cancel);
+router.post('/:id/face-verification/live-frame',
+  rateLimit({ windowMs: 60_000, limit: 750, keyGenerator: req => req.user.userId }),
+  multer({ limits: { fileSize: 256 * 1024, files: 1, fields: 3, fieldSize: 128 } }).single('frame'),
+  faceVerificationController.sample,
+);
+
 // Phase 7: Run Face Verification
 router.post(
   '/:id/face-verification/liveness-challenge',
-  faceVerificationController.createLivenessChallenge,
+  biometricLimiter, faceVerificationController.createLivenessChallenge,
 );
 
 router.post(
   '/:id/face-verification',
-  validate(faceVerificationSchema),
+  biometricLimiter, validate(faceVerificationSchema),
   faceVerificationController.runFaceVerification
 );
 

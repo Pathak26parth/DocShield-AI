@@ -1,3 +1,4 @@
+import { BiometricEvidence } from '../../components/common/BiometricEvidence';
 import { apiClient, ApiError } from '../../lib/api/client';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -1023,75 +1024,8 @@ export const VaultPage: React.FC = () => {
                     {/* TAB 5: FACE VERIFICATION (Phase 7) */}
                     {activeTab === 'face' && (
                       <div className="space-y-3 font-mono text-xs">
-                        {!faceVerification ? (
-                          <div className="p-8 text-center bg-[var(--surface-alt)] rounded-xl border border-[var(--border)]">
-                            <p className="text-[var(--text-3)] text-xs mb-3">No biometric facial verification recorded.</p>
-                            <Button size="sm" variant="primary" onClick={handleTriggerProcessing}>
-                              Run Biometric Verification
-                            </Button>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] flex justify-between items-center">
-                              <div>
-                                <span className="text-[10px] text-[var(--text-3)] uppercase block font-bold">
-                                  Facial Similarity Score
-                                </span>
-                                <div className="text-xl font-bold text-[var(--text-1)] mt-0.5">
-                                  {Math.round(faceVerification.similarity_score * 100)}%
-                                </div>
-                              </div>
-                              <Badge
-                                variant={
-                                  faceVerification.status === 'MATCH'
-                                    ? 'safe'
-                                    : faceVerification.status === 'INCONCLUSIVE'
-                                    ? 'warning'
-                                    : 'threat'
-                                }
-                                size="md"
-                              >
-                                {faceVerification.status}
-                              </Badge>
-                            </div>
-
-                            <div className="p-3 bg-[var(--surface-alt)] rounded-lg border border-[var(--border)] space-y-2 text-[11px]">
-                              <div className="flex justify-between">
-                                <span className="text-[var(--text-3)]">Face Detected in Document:</span>
-                                <span className="text-[var(--text-1)] font-bold">{faceVerification.face_detected_in_doc ? 'Yes' : 'No'}</span>
-                              </div>
-                              {faceVerification.metadata?.liveness && (
-                                <div className="flex justify-between">
-                                  <span className="text-[var(--text-3)]">Active Liveness:</span>
-                                  <span className={`font-bold ${faceVerification.metadata.liveness.status === 'PASS' ? 'text-[var(--safe)]' : 'text-[var(--threat)]'}`}>
-                                    {faceVerification.metadata.liveness.status}
-                                    {Number.isFinite(faceVerification.metadata.liveness.confidence)
-                                      ? ` (${Math.round(Number(faceVerification.metadata.liveness.confidence) * 100)}%)`
-                                      : ''}
-                                  </span>
-                                </div>
-                              )}
-                              {faceVerification.metadata?.rejectionReason && (
-                                <div className="flex justify-between text-[var(--threat)]">
-                                  <span>Rejection Note:</span>
-                                  <span className="font-semibold text-right max-w-[240px] truncate">{faceVerification.metadata.rejectionReason}</span>
-                                </div>
-                              )}
-                              <div className="flex justify-between">
-                                <span className="text-[var(--text-3)]">Match Threshold:</span>
-                                <span className="text-[var(--text-1)]">{Math.round(faceVerification.match_threshold * 100)}%</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-[var(--text-3)]">Biometric Model:</span>
-                                <span className="text-[var(--accent)] font-mono">{faceVerification.model_name}</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-[var(--text-3)]">Processing Latency:</span>
-                                <span className="text-[var(--text-2)]">{faceVerification.processing_time_ms} ms</span>
-                              </div>
-                            </div>
-                          </>
-                        )}
+                        {faceVerification ? <BiometricEvidence result={faceVerification}/> :
+                          <p>No recorded biometric attempt. Start a live capture in Scanner.</p>}
                       </div>
                     )}
 

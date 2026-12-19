@@ -48,22 +48,20 @@ export const ReportsPage: React.FC = () => {
     fetchReportData();
   }, [activeOrganization]);
 
-  const isDocThreat = (doc: VaultDocument) => {
-    const risk = Number(doc.risk_score || 0);
-    const tamperScore = Number(doc.tampering_score || 0);
-    const hasTamper = Boolean(doc.has_tampering) || tamperScore >= 0.35;
-    const isRejected =
-      doc.screening_verdict === 'REJECTED' || doc.screening_verdict === 'REVIEW_REQUIRED';
-    return risk > 30 || hasTamper || isRejected;
-  };
-
   const totalDocs = documents.length;
-  const flaggedDocs = documents.filter(isDocThreat).length;
-  const cleanDocs = totalDocs - flaggedDocs;
+  const flaggedDocs = documents.filter(d => d.screening_verdict === 'REJECTED').length;
+  const cleanDocs = documents.filter(d => d.screening_verdict === 'PASSED' && d.biometric_outcome === 'VERIFIED').length;
+  const reviewDocs = totalDocs - cleanDocs - flaggedDocs;
+  const biometricCounts = {
+    'Verified': documents.filter(d => d.biometric_outcome === 'VERIFIED').length,
+    'Human review': documents.filter(d => d.biometric_outcome === 'MANUAL_REVIEW_REQUIRED').length,
+    'Mismatch or spoof signal': documents.filter(d => ['SUSPECTED_SPOOF', 'FACE_MISMATCH'].includes(d.biometric_outcome || '')).length,
+    'Unavailable or no result': documents.filter(d => !d.biometric_outcome || d.biometric_outcome === 'VERIFICATION_UNAVAILABLE').length,
+  };
   const avgRisk =
     totalDocs > 0
       ? Math.round(
-          documents.reduce((acc, d) => acc + Number(d.risk_score || (d.has_tampering ? 75 : 0)), 0) /
+          documents.reduce((acc, d) => acc + Number(d.risk_score ?? 0), 0) /
             totalDocs
         )
       : 0;
@@ -108,24 +106,17 @@ export const ReportsPage: React.FC = () => {
       flaggedThreats: flaggedDocs,
       averageRiskScore: avgRisk,
       documentBreakdown: docTypeCounts,
-      complianceCertifications: [
-        'ICAO Doc 9303 Compliant Checksum Engine',
-        'SOC 2 Type II Multi-Tenant Data Isolation',
-        'Interpol SLTD Real-time Watchlist Engine',
-        'FIPS 140-2 Encrypted AES-256-GCM Storage Vault',
-      ],
-      cryptographicProof: {
-        merkleDAGRoot: `0x${Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`,
-        teeEnclaveSignature: 'Intel-SGX-DocShield-TEE-SecCore-v2.4-0x9FA',
-        timestampUtc: new Date().toISOString(),
-      },
+      biometricCounts,
+      reviewDocs,
+      timestampUtc: new Date().toISOString(),
       recentAuditRecords: documents.slice(0, 10).map((d) => ({
         documentId: d.id,
         name: d.name,
         category: d.document_type,
         checksum: d.current_checksum || d.checksum,
         riskScore: d.risk_score || 0,
-        verdict: d.screening_verdict || (d.has_tampering ? 'REJECTED' : 'PASSED'),
+        biometricOutcome: d.biometric_outcome || 'NOT_STARTED',
+        verdict: d.screening_verdict || 'REVIEW_REQUIRED',
         tamperingDetected: Boolean(d.has_tampering),
         createdAt: d.created_at,
       })),
@@ -147,7 +138,7 @@ export const ReportsPage: React.FC = () => {
           <SectionHeader
             eyebrow="Security Intelligence Dossier"
             title="Executive Border &amp; Compliance Report"
-            description="Cryptographically verifiable compliance, risk scores, and threat neutralization telemetry for border authorities and auditors."
+            description="Review document risk, biometric outcomes and screening decisions."
             className="mb-0"
           />
 
@@ -185,7 +176,7 @@ export const ReportsPage: React.FC = () => {
         <div className="mb-8">
           <VerificationAnimation
             score={Math.max(10, 100 - avgRisk)}
-            label={`Cryptographic Security Audit Active — ${activeOrganization?.name || 'DocShield Global Security'}`}
+            label={`Screening records — ${activeOrganization?.name || 'DocShield Global Security'}`}
             className="w-full"
           />
         </div>
@@ -225,11 +216,11 @@ export const ReportsPage: React.FC = () => {
               </span>
               <div className="text-3xl font-bold font-mono text-[var(--accent)]">{totalDocs}</div>
               <span className="text-xs text-[var(--text-2)] font-mono">
-                {cleanDocs} Verified Authentic
+                {cleanDocs} Passed · {reviewDocs} awaiting review
               </span>
             </div>
             <SecurityRing
-              progress={totalDocs > 0 ? (cleanDocs / totalDocs) * 100 : 100}
+              progress={totalDocs > 0 ? (cleanDocs / totalDocs) * 100 : 0}
               status="verified"
               size={68}
               strokeWidth={4}
@@ -239,7 +230,7 @@ export const ReportsPage: React.FC = () => {
           <Card className="p-5 flex items-center justify-between">
             <div>
               <span className="text-xs font-mono text-[var(--text-3)] uppercase block mb-1">
-                Flagged Fraud Rate
+                Rejection rate
               </span>
               <div
                 className={cn(
@@ -250,7 +241,7 @@ export const ReportsPage: React.FC = () => {
                 {totalDocs > 0 ? `${((flaggedDocs / totalDocs) * 100).toFixed(0)}%` : '0%'}
               </div>
               <span className="text-xs text-[var(--text-2)] font-mono">
-                {flaggedDocs} Threats Intercepted
+                {flaggedDocs} Rejected
               </span>
             </div>
             <SecurityRing
@@ -310,32 +301,16 @@ export const ReportsPage: React.FC = () => {
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
               <h3 className="text-sm font-bold font-mono text-[var(--text-1)] uppercase flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[var(--safe)]" />
-                Cryptographic Enclave Attestation
+                Biometric outcomes
               </h3>
-              <Badge variant="safe" size="sm" dot>
-                Verified Enclave
-              </Badge>
+              <Badge variant="warning" size="sm">Module 4</Badge>
             </div>
-
             <div className="space-y-2 text-xs font-mono text-[var(--text-2)]">
-              <div className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] flex justify-between items-center">
-                <span>Hardware Security:</span>
-                <span className="text-[var(--safe)] font-bold">Intel SGX / AMD SEV-SNP Active</span>
-              </div>
-              <div className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] flex justify-between items-center">
-                <span>Storage Encryption:</span>
-                <span className="text-[var(--accent)] font-bold">AES-256-GCM Encrypted Vault</span>
-              </div>
-              <div className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] flex justify-between items-center">
-                <span>Interpol SLTD Watchlist:</span>
-                <span className="text-[var(--safe)] font-bold">Live Synchronized</span>
-              </div>
-              <div className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] flex justify-between items-center">
-                <span>Audit Merkle DAG:</span>
-                <span className="text-[var(--text-1)] font-mono text-[10px] truncate max-w-[180px]">
-                  0x8f31b4029a7c011e4f9b231d683a...
-                </span>
-              </div>
+              {Object.entries(biometricCounts).map(([label, count]) => (
+                <div key={label} className="p-3 rounded-lg bg-[var(--surface-raised)] border border-[var(--border)] flex justify-between items-center">
+                  <span>{label}</span><strong>{count}</strong>
+                </div>
+              ))}
             </div>
           </Card>
         </div>
@@ -345,7 +320,7 @@ export const ReportsPage: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
             <h3 className="text-sm font-bold font-mono text-[var(--text-1)] uppercase flex items-center gap-2">
               <Clock className="w-4 h-4 text-[var(--accent)]" />
-              Live Cryptographic Screening Ledger
+              Recent screening decisions
             </h3>
             <span className="text-[10px] text-[var(--text-3)] font-mono">
               Showing latest {Math.min(documents.length, 10)} events
@@ -354,27 +329,28 @@ export const ReportsPage: React.FC = () => {
 
           <div data-lenis-prevent className="space-y-2 max-h-72 overflow-y-auto pr-1 custom-scrollbar font-mono text-xs">
             {documents.slice(0, 10).map((d) => {
-              const hasThreat = isDocThreat(d);
+              const rejected = d.screening_verdict === 'REJECTED';
+              const passed = d.screening_verdict === 'PASSED' && d.biometric_outcome === 'VERIFIED';
               return (
                 <div
                   key={d.id}
                   className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] flex flex-wrap items-center justify-between gap-2 hover:border-[var(--border-accent)] transition-all"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-base">{hasThreat ? '🚨' : '✓'}</span>
+                    <span className="text-base">{rejected ? '!' : passed ? '✓' : '…'}</span>
                     <div>
                       <span className="font-bold text-[var(--text-1)] truncate block max-w-[220px]">
                         {d.name}
                       </span>
                       <span className="text-[11px] text-[var(--text-2)] font-mono">
-                        {d.document_type} · SHA-256: {(d.current_checksum || d.checksum || '0x49f2b1a8').substring(0, 14)}...
+                        {d.document_type} · SHA-256: {(d.current_checksum || d.checksum)?.substring(0, 14) || 'Unavailable'}
                       </span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2.5">
-                    <Badge variant={hasThreat ? 'threat' : 'safe'} size="sm">
-                      {d.screening_verdict || (hasThreat ? 'FLAGGED' : 'PASSED')}
+                    <Badge variant={rejected ? 'threat' : passed ? 'safe' : 'warning'} size="sm">
+                      {d.screening_verdict || 'REVIEW_REQUIRED'} · {d.biometric_outcome || 'NOT_STARTED'}
                     </Badge>
                     <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--text-1)] bg-[var(--surface)] px-2.5 py-1 rounded-md border border-[var(--border-strong)] shadow-sm">
                       <Clock className="w-3 h-3 text-[var(--accent)]" />

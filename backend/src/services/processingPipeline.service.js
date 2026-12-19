@@ -9,7 +9,6 @@ import { storageService } from './storage.service.js';
 import { DocumentExtractor } from './extractors/documentExtractor.js';
 import { aiAnalysisService } from './ai/aiAnalysis.service.js';
 import { tamperingDetectorService } from './tampering/tamperingDetector.service.js';
-import { faceVerificationService } from './faceVerification/faceVerification.service.js';
 import { riskScoreService } from './risk/riskScore.service.js';
 import { screeningService } from './screening/screening.service.js';
 import { auditService } from './audit.service.js';
@@ -177,16 +176,6 @@ export class ProcessingPipelineService {
 
         // 5b. Tampering Forensics Detection
         await tamperingDetectorService.analyzeDocument(
-          documentId,
-          organizationId,
-          {
-            versionNumber: version.version_number,
-          },
-          reqMeta
-        );
-
-        // 5c. Biometric Face Detection & Verification
-        await faceVerificationService.verifyFace(
           documentId,
           organizationId,
           {

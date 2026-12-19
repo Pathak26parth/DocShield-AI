@@ -304,13 +304,9 @@ class LivenessDetector:
         face_size = np.sqrt(face_w_norm * face_w_norm + face_h_norm * face_h_norm)
         face_center = (float(nose_pt.x), float(nose_pt.y))
 
-        # Combined Yaw and Pitch
-        if matrix_available and abs(yaw_mat) > 2.0:
-            yaw = yaw_mat
-        else:
-            yaw = geom_yaw * 1.5
-
-        pitch = pitch_mat if matrix_available and abs(pitch_mat) > 2.0 else geom_pitch
+        # Keep one coordinate system throughout the turn, including near zero.
+        yaw = yaw_mat if matrix_available else geom_yaw * 1.5
+        pitch = pitch_mat if matrix_available else geom_pitch
         roll = roll_mat
 
         pose = HeadPose(
@@ -799,7 +795,8 @@ def liveness_calibrated(calibration: Dict[str, Any]) -> bool:
 def _load_liveness_calibration() -> Dict[str, Any]:
     """Read the versioned PAD/action thresholds once per process."""
     try:
-        data = json.loads(LIVENESS_CALIBRATION_PATH.read_text(encoding="utf-8"))
+        profile = Path(os.environ.get("DOCSHIELD_LIVENESS_CALIBRATION", LIVENESS_CALIBRATION_PATH))
+        data = json.loads(profile.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError):
         return {}
@@ -807,13 +804,13 @@ def _load_liveness_calibration() -> Dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def _get_pad_session():
-    """Load MiniFASNet once, on CPU only. Model weights are kept out of git."""
+    """Load MiniFASNet once, preferring CUDA when available. Model weights are kept out of git."""
     model_path = Path(os.environ.get("DOCSHIELD_LIVENESS_MODEL", str(LIVENESS_MODEL_PATH)))
     if not model_path.is_file():
         return None
     try:
         import onnxruntime as ort
-        return ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(str(model_path), providers=[p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()])
     except Exception as exc:
         logger.warning("Could not load MiniFASNet liveness model: %s", exc)
         return None

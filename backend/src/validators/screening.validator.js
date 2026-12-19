@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 export const runScreeningSchema = z.object({
   versionNumber: z.coerce.number().int().positive().optional(),
+  faceVerificationId: z.string().uuid().optional(),
   forceRerun: z.boolean().optional(),
   simulateMismatch: z.boolean().optional(),
   simulateInconclusive: z.boolean().optional(),

@@ -3,10 +3,12 @@ from pathlib import Path
 from face.liveness import _load_liveness_calibration, verify_liveness_challenge
 
 
-def test_liveness_calibration_is_explicitly_unavailable_without_labeled_sequences():
+def test_liveness_calibration_has_complete_thresholds_and_uncalibrated_fallback(monkeypatch):
+    from face.liveness import liveness_calibrated
     calibration = _load_liveness_calibration()
-    assert calibration.get("status") == "uncalibrated"
-    assert calibration.get("thresholds") == {}
+    assert calibration.get("status") == "calibrated"
+    assert liveness_calibrated(calibration) is True
+    assert liveness_calibrated({"status": "uncalibrated", "thresholds": {}}) is False
 
 
 def test_unreadable_challenge_video_is_never_a_pass(tmp_path: Path):
@@ -37,14 +39,21 @@ def test_phone_border_and_static_face_are_vetoes_only():
 
 def test_readiness_requires_complete_finite_thresholds(monkeypatch):
     from api.face import liveness_readiness
-    from face import liveness
+    from face import liveness, session
+    import json
+    engine = json.loads(session.ENGINE.read_text())
+    monkeypatch.setattr(session, "initialize", lambda: (object(), engine, None))
 
     limits = dict.fromkeys(liveness._REQUIRED_LIVENESS_THRESHOLDS, 0.5)
-    config = {"status": "calibrated", "thresholds": limits}
+    limits.update(minimum_track_cosine=.4, match_cosine=.6, mismatch_cosine=.2)
+    config = {"status": "calibrated", "thresholds": limits, "engine": session.LIVE_VERSION,
+              "dataset": "test fixture", "version": "test", "model": {
+                  "sha256": engine["weights"]["MiniFASNetV2.onnx"], "real_class_index": 1,
+                  "input_size": 80, "crop_scale": 2.7}}
     monkeypatch.setattr(liveness, "_load_liveness_calibration", lambda: config)
-    monkeypatch.setattr(liveness, "_get_pad_session", lambda: object())
+    assert liveness_readiness()["mode"] == "ready"
     assert liveness_readiness()["calibrated"] is True
-    for invalid in (None, True, float("nan"), float("inf"), -1, 1.1):
+    for invalid in (None, True, float("nan"), float("inf"), -1, 0, 1, 1.1):
         limits["maximum_spoof_probability"] = invalid
         assert liveness_readiness()["calibrated"] is False
     del limits["maximum_spoof_probability"]

@@ -163,8 +163,23 @@ export class RiskScoreService {
     if (faceVerification) {
       const meta = faceVerification.metadata || {};
       const isLivenessFailed = meta.liveness && meta.liveness.status === 'FAIL';
+      const biometricReport = meta.biometric || {};
 
-      if (['LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification.status)) {
+      if (biometricReport.reason_code === 'LIVENESS_TIMEOUT') {
+        const taskScore = Number.isFinite(Number(biometricReport.task_score))
+          ? Math.max(0, Math.min(100, Number(biometricReport.task_score)))
+          : 0;
+        const maxBiometricCap = Number(caps.biometric || 20);
+        breakdown.biometricScore = Math.min(
+          maxBiometricCap,
+          Math.max(5, Math.round(((100 - taskScore) / 100) * maxBiometricCap)),
+        );
+        breakdown.biometricTaskScore = taskScore;
+        explanationItems.push(
+          biometricReport.reason
+          || `Liveness is not verified: time limit exceeded (task score ${taskScore}/100).`,
+        );
+      } else if (['LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification.status)) {
         breakdown.biometricScore = 0;
         explanationItems.push(meta.liveness?.reason || 'Biometric evidence is inconclusive and was not counted as fraud risk.');
       } else if (isLivenessFailed) {
@@ -259,7 +274,9 @@ export class RiskScoreService {
           ? 'A live face mismatch was returned after liveness.'
           : faceVerification?.status === 'NO_FACE_DETECTED'
             ? 'No document portrait was detected.'
-            : 'Inconclusive or absent biometric evidence contributes no fraud points.',
+            : faceVerification?.metadata?.biometric?.reason_code === 'LIVENESS_TIMEOUT'
+              ? `Liveness is not verified within the time limit (task score ${faceVerification.metadata.biometric.task_score ?? 0}/100).`
+              : 'Inconclusive or absent biometric evidence contributes no fraud points.',
       },
       {
         name: 'ocr_quality',

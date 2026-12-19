@@ -83,7 +83,6 @@ export function classifyScreeningVerdict({
       || hasWatchlistHit
       || hasDocTypeMismatch
       || hasCriticalValidationFailure
-      || faceStatus === 'NO_MATCH'
   ) {
     return 'REJECTED';
   }
@@ -93,7 +92,7 @@ export function classifyScreeningVerdict({
       || tamperingOutcome === 'INCONCLUSIVE'
       || requiresManualReview
       || Number(riskScore) >= 25
-      || ['INCONCLUSIVE', 'LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE'].includes(faceStatus)
+      || ['NO_MATCH', 'NO_FACE_DETECTED', 'SKIPPED', 'INCONCLUSIVE', 'LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE'].includes(faceStatus)
   ) {
     return 'REVIEW_REQUIRED';
   }

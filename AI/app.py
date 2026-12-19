@@ -114,16 +114,17 @@ async def lifespan(app: FastAPI):
     app.state.ocr_service = ocr_service
     app.state.validation_service = validation_service
     try:
-        from face.service import get_service
-        app.state.face_service = get_service()
+        from face.session import readiness, initialize
+        health = readiness()
+        app.state.face_service = initialize()[0]
+        logger.info("Biometric engine %s mode=%s reason=%s", health["version"], health["mode"], health.get("reason"))
     except Exception as exc:
-        # Keep the API available when optional biometric weights are absent;
-        # the singleton will retry on the first face request.
+        # Keep the document API available even if biometric startup fails.
         app.state.face_service = None
         logger.warning(f"Face models could not be warmed during startup ({type(exc).__name__}).")
     app.state.ready = True
 
-    logger.info("Application startup complete — all services ready")
+    logger.info("Application startup complete")
     yield
 
     logger.info("Application shutdown")

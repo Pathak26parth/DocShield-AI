@@ -4,6 +4,7 @@ import { DocumentScreening } from '../../types';
 
 export interface RunScreeningOptions {
   versionNumber?: number;
+  faceVerificationId?: string;
   forceRerun?: boolean;
   simulateMismatch?: boolean;
   simulateInconclusive?: boolean;

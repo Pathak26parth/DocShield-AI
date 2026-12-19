@@ -7,14 +7,11 @@ import { documentRepository } from '../../repositories/document.repository.js';
 import { documentVersionRepository } from '../../repositories/documentVersion.repository.js';
 import { tamperingRepository } from '../../repositories/tampering.repository.js';
 import { faceVerificationRepository } from '../../repositories/faceVerification.repository.js';
-import { screeningRepository } from '../../repositories/screening.repository.js';
 import { screeningService } from '../screening/screening.service.js';
 import { aiAnalysisService } from '../ai/aiAnalysis.service.js';
 import { riskScoreService } from '../risk/riskScore.service.js';
-import { auditService } from '../audit.service.js';
 import { AppError } from '../../errors/AppError.js';
 import logger from '../../utils/logger.js';
-import crypto from 'crypto';
 
 export class VerificationPipelineService {
   /**
@@ -226,83 +223,9 @@ export class VerificationPipelineService {
       reqMeta
     );
 
-    let screening = null;
-    try {
-      screening = await screeningService.runScreening(
-        documentId,
-        organizationId,
-        {
-          versionNumber: targetVersionNumber,
-          referenceFaceBuffer: options.referenceFaceBuffer,
-          forceRerun: false
-        },
-        reqMeta
-      );
-    } catch (screeningErr) {
-      logger.error(`[VerificationPipeline] Screening intelligence service error: ${screeningErr.message}`);
-    }
-
-    if (!screening) {
-      // Fallback manual screening creation
-      const verdict = success ? 'PASSED' : 'REJECTED';
-      const overallRiskScore = riskScore.riskScore || (success ? 10 : 90);
-      const overallRiskLevel = riskScore.riskLevel || (success ? 'LOW' : 'CRITICAL');
-      const summary = success
-        ? 'Document passed all authenticity and verification checks.'
-        : `Verification pipeline stopped at stage: ${failedStage || 'validation'}. Document flagged.`;
-
-      const screeningRecord = await screeningRepository.createScreening({
-        id: crypto.randomUUID(),
-        documentId,
-        versionId: version.id,
-        organizationId,
-        status: 'COMPLETED',
-        overallRiskScore,
-        overallRiskLevel,
-        verdict,
-        summary,
-        recommendations: [success ? 'Document cleared.' : `Document rejected at stage: ${failedStage || 'validation'}`],
-        metadata: {
-          analyzedVersion: version.version_number,
-          pipeline_status: pipelineStatus,
-          failed_stage: failedStage,
-          completed_stages,
-          stages
-        }
-      });
-
-      // Add a compliance/tampering factor for the failure
-      const reasonMsg = stages[failedStage]?.reason || 'Validation check failed';
-      await screeningRepository.createFactor({
-        screeningId: screeningRecord.id,
-        category: failedStage === 'tampering' ? 'TAMPERING' : 'COMPLIANCE',
-        severity: 'CRITICAL',
-        title: `${failedStage === 'tampering' ? 'Forensic' : 'Validation'} Rejection`,
-        description: reasonMsg,
-        impactScore: 40,
-        evidence: `Pipeline failed at Stage: ${failedStage}`
-      });
-
-      await auditService.log({
-        organizationId,
-        userId: reqMeta.userId || null,
-        action: 'SCREENING_COMPLETED',
-        resourceType: 'document_screening',
-        resourceId: screeningRecord.id,
-        description: `Verification pipeline execution completed: ${verdict}`,
-        metadata: {
-          documentId,
-          versionId: version.id,
-          verdict,
-          pipeline_status: pipelineStatus,
-          failed_stage: failedStage
-        },
-        ipAddress: reqMeta.ipAddress,
-        userAgent: reqMeta.userAgent
-      });
-
-      screening = await screeningRepository.findScreeningById(screeningRecord.id, organizationId);
-    }
+    // A document-only pass is a pending capture, never a completed clearance.
+    const screening = pipelineStatus === 'stages_1_to_3_completed' ? null :
+      await screeningService.runScreening(documentId, organizationId, { versionNumber: targetVersionNumber }, reqMeta);
 
     return {
       success,

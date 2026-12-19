@@ -6,9 +6,11 @@ test('challenge is bound to owner, tenant, and document and can be consumed once
   const service = new LivenessChallengeService();
   const challenge = service.issue({ documentId: 'doc-a', organizationId: 'org-a', userId: 'user-a' });
   assert.deepEqual(challenge.actions[0], 'CENTER');
-  assert.equal(challenge.actions.length, 3);
-  assert.ok(['TURN_LEFT', 'TURN_RIGHT'].includes(challenge.actions[1]));
-  assert.notEqual(challenge.actions[1], challenge.actions[2]);
+  assert.deepEqual(challenge.actions[1], 'BLINK');
+  assert.equal(challenge.actions.length, 4);
+  assert.ok(challenge.durationSeconds > 120);
+  assert.ok(['TURN_LEFT', 'TURN_RIGHT'].includes(challenge.actions[2]));
+  assert.notEqual(challenge.actions[2], challenge.actions[3]);
 
   assert.equal(service.consume({
     challengeId: challenge.challengeId,

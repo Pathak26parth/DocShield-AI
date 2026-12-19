@@ -1,5 +1,6 @@
 // src/app.js
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -42,8 +43,14 @@ export function createApp() {
   app.use(cookieParser());
 
   // 4. Logging & Rate Limiting
-  app.use(requestLogger);
-  app.use('/api', apiLimiter);
+  // Camera sampling has an independent IP budget and a per-user route limit.
+  const frames = rateLimit({windowMs: 60_000, limit: 900});
+  app.use('/api', (req,res,next) => {
+    if (req.method === 'POST' && /^\/(v1\/)?documents\/[^/]+\/face-verification\/live-frame$/.test(req.path)) {
+      return frames(req,res,next);
+    }
+    return requestLogger(req,res,() => apiLimiter(req,res,next));
+  });
 
   // 5. Mount API Routes
   app.use('/api/v1', v1Router);

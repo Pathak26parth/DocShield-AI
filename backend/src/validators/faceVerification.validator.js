@@ -15,13 +15,8 @@ export const faceVerificationSchema = z.object({
     })
     .nullable()
     .optional(),
-  livenessVideoBase64: z.string().nullable().optional(),
+  livenessVideoBase64: z.string().max(8 * 1024 * 1024 + 100).nullable().optional(),
   livenessChallengeId: z.string().uuid().optional(),
   livenessNonce: z.string().min(32).max(128).optional(),
-  simulateMismatch: z.boolean().optional(),
-  simulateInconclusive: z.boolean().optional(),
-  simulateNoFace: z.boolean().optional(),
-  simulateMultipleFaces: z.boolean().optional(),
-  simulatePoorQuality: z.boolean().optional(),
-  simulateLivenessFail: z.boolean().optional(),
+  manualReview: z.boolean().optional(),
 });

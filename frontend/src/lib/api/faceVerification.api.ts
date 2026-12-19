@@ -15,26 +15,69 @@ export interface FaceVerificationOptions {
   livenessVideoBase64?: string;
   livenessChallengeId?: string;
   livenessNonce?: string;
-  simulateMismatch?: boolean;
-  simulateInconclusive?: boolean;
-  simulateNoFace?: boolean;
-  simulateMultipleFaces?: boolean;
-  simulatePoorQuality?: boolean;
-  simulateLivenessFail?: boolean;
+  manualReview?: boolean;
 }
 
 export interface LivenessChallenge {
-  readiness?: 'ready' | 'uncalibrated' | 'unavailable';
+  readiness: 'ready' | 'research';
+  document: FaceQuality;
+  versionId: string;
   challengeId: string;
   nonce: string;
-  actions: Array<'CENTER' | 'TURN_LEFT' | 'TURN_RIGHT'>;
+  actions: Array<'CENTER' | 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT'>;
   durationSeconds: number;
   expiresAt: string;
 }
 
+export interface LivenessSampleProgress {
+  correct: boolean;
+  hint: string;
+  completed: number;
+  terminal: boolean;
+  frames: number;
+}
+
+export interface FaceQuality {
+  ok: boolean;
+  count: number;
+  reason?: string;
+  portrait?: string;
+  brightness?: number;
+  sharpness?: number;
+  landmarks?: [number, number][];
+}
+type ChallengeResponse = LivenessChallenge | { readiness: 'uncalibrated' | 'unavailable' | 'document_quality'; reason?: string };
+
 export const faceVerificationApi = {
-  createLivenessChallenge: async (documentId: string): Promise<LivenessChallenge> => {
-    const res = await apiClient.post<{ success: boolean; data: { livenessChallenge: LivenessChallenge } }>(
+  sample: async (
+    documentId: string,
+    challengeId: string,
+    nonce: string,
+    sequence: number,
+    frame: Blob,
+    signal: AbortSignal,
+  ): Promise<LivenessSampleProgress> => {
+    const form = new FormData();
+    form.append('challengeId', challengeId);
+    form.append('nonce', nonce);
+    form.append('sequence', String(sequence));
+    form.append('frame', frame, 'frame.jpg');
+    const res = await apiClient<{ data: { progress: LivenessSampleProgress } }>(
+      `/documents/${documentId}/face-verification/live-frame`,
+      { method: 'POST', body: form, signal },
+    );
+    return res.data.progress;
+  },
+
+  cancel: async (documentId: string, challengeId: string, nonce: string): Promise<void> => {
+    await apiClient.post(`/documents/${documentId}/face-verification/cancel`, {
+      challengeId,
+      nonce,
+    });
+  },
+
+  createLivenessChallenge: async (documentId: string): Promise<ChallengeResponse> => {
+    const res = await apiClient.post<{ success: boolean; data: { livenessChallenge: ChallengeResponse } }>(
       `/documents/${documentId}/face-verification/liveness-challenge`,
       {},
     );

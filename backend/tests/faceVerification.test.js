@@ -137,7 +137,7 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     assert.ok(data.data.faceVerification.id);
     assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
     assert.strictEqual(data.data.faceVerification.face_detected_in_doc, false);
-    assert.strictEqual(data.data.faceVerification.similarity_score, 0);
+    assert.strictEqual(data.data.faceVerification.similarity_score, null);
     assert.strictEqual(data.data.faceVerification.metadata.liveness.status, 'LIVENESS_INCONCLUSIVE');
     assert.strictEqual(data.data.faceVerification.metadata.liveness.reason_code, 'CLIENT_ASSERTION_IGNORED');
     assert.strictEqual(data.data.faceVerification.metadata.client_reference_ignored, true);
@@ -160,7 +160,7 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
     assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
-    assert.strictEqual(data.data.faceVerification.similarity_score, 0);
+    assert.strictEqual(data.data.faceVerification.similarity_score, null);
   });
 
   test('3. Face status is inconclusive until server liveness is verified', async () => {
@@ -180,7 +180,7 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     assert.strictEqual(res.status, 200);
     assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
     assert.strictEqual(data.data.faceVerification.face_detected_in_doc, false);
-    assert.strictEqual(data.data.faceVerification.similarity_score, 0);
+    assert.strictEqual(data.data.faceVerification.similarity_score, null);
   });
 
   test('4. Multiple-face simulation cannot bypass the liveness gate', async () => {
@@ -220,10 +220,10 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
     assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
-    assert.strictEqual(data.data.faceVerification.similarity_score, 0);
+    assert.strictEqual(data.data.faceVerification.similarity_score, null);
   });
 
-  test('6. Active Liveness Failure -> LIVENESS_FAILED and no face match', async () => {
+  test('6. Client simulation flags cannot establish spoofing', async () => {
     const res = await fetch(`${baseUrl}/documents/${createdDocId}/face-verification`, {
       method: 'POST',
       headers: {
@@ -239,12 +239,12 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
 
     const data = await res.json();
     assert.strictEqual(res.status, 200);
-    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_FAILED');
-    assert.strictEqual(data.data.faceVerification.metadata.liveness.status, 'LIVENESS_FAILED');
-    assert.ok(data.data.faceVerification.metadata.rejectionReason.includes('Liveness challenge'));
+    assert.strictEqual(data.data.faceVerification.status, 'LIVENESS_INCONCLUSIVE');
+    assert.strictEqual(data.data.faceVerification.metadata.liveness.status, 'LIVENESS_INCONCLUSIVE');
+    assert.ok(data.data.faceVerification.metadata.rejectionReason.includes('A server challenge'));
   });
 
-  test('7. Liveness failure is review evidence and contributes no fraud points', async () => {
+  test('7. Missing liveness is review evidence and contributes no fraud points', async () => {
     const riskRes = await fetch(`${baseUrl}/documents/${createdDocId}/risk/calculate`, {
       method: 'POST',
       headers: {
@@ -259,7 +259,7 @@ describe('Phase 6: Biometric Face Verification & Liveness End-to-End Tests', () 
     assert.strictEqual(riskRes.status, 200);
     assert.strictEqual(riskData.success, true);
     assert.strictEqual(riskData.data.riskScore.score_breakdown.biometricScore, 0);
-    assert.ok(riskData.data.riskScore.explanation.includes('Liveness challenge not completed'));
+    assert.ok(riskData.data.riskScore.explanation.includes('A server challenge'));
   });
 
   test('8. GET /documents/:id/face-verification - should retrieve latest verification telemetry', async () => {

@@ -66,8 +66,9 @@ export function buildEvidenceDossier(input: Dossier) {
   const complete = scan?.status === 'COMPLETED';
   const outcome = forensic && forensic.status !== 'COMPLETED' || analysis?.forensicStatus === 'UNRELIABLE' ?
     'INCONCLUSIVE' : forensic?.outcome || (analysis as {tamperingOutcome?: string} | undefined)?.tamperingOutcome || meta?.tamperingOutcome || scores?.tamperingOutcome || 'INCONCLUSIVE';
+  const bio = face?.metadata?.biometric;
   const faceStatus = face?.status || present(meta?.faceStatus) || 'NOT READ';
-  const review = missing.length || outcome !== 'GENUINE' || faceStatus !== 'MATCH' ||
+  const review = missing.length || outcome !== 'GENUINE' || faceStatus !== 'MATCH' || bio?.outcome !== 'VERIFIED' ||
     meta?.validationStatus !== 'PASSED' || meta?.watchlistStatus !== 'CLEAR' ||
     fieldRows.some(row => row[3] === 'Digit mismatch');
   const verdict = !complete ? (['QUEUED','PROCESSING'].includes(doc.processing_status) ? 'PROCESSING' : 'INCOMPLETE') :
@@ -166,6 +167,21 @@ export function buildEvidenceDossier(input: Dossier) {
     ['Biometric verification',faceStatus,'No live capture included'],
     ['OCR extraction',fieldRows.some(r=>r[1]!=='NOT READ') ? index(extraction?.confidence_score) : 'NOT READ',missing.length+' unread fields in this table'],
   ]);
+  const duration = (ms?:number) => ms != null && Number(ms)>0 ? ms+' ms' : 'NOT RECORDED';
+  section('Biometric evidence');
+  paragraph((bio?.outcome || 'NOT_STARTED') + ' / ' + (bio?.reason || 'No evidence recorded.'));
+  if (bio) {
+    paragraph('Liveness ' + bio.liveness + ' / Comparison ' + bio.comparison + ' / Active ' + (bio.active || 'Not run') + ' / Passive ' + (bio.passive || 'Not run'));
+    if (bio.face_model) paragraph('Face model ' + bio.face_model + ' / Excluded for blur ' + (bio.blurred_frames ?? 'unavailable') +
+      ' / Frontal frames averaged ' + (bio.aggregate_frames ?? 'unavailable'));
+    paragraph('Frames ' + (bio.sampled_face_frames ?? 'unavailable') + ' / Cosine [-1, 1] ' + (bio.similarity?.toFixed(4) ?? 'unavailable') + (bio.calibrated ? '' : ' / uncalibrated'));
+    for (const [label, q] of [['Document', bio.doc_quality], ['Camera', bio.live_quality]] as const) {
+      paragraph(label + (q ? ' / Faces ' + q.count + ' / ' + (q.ok ? 'Suitable' : 'Retake') +
+        ' / Light ' + (q.brightness ?? 'unavailable') + ' / Sharpness ' + (q.sharpness ?? 'unavailable') : ' / Not measured'));
+    }
+    paragraph('Profile ' + (bio.calibration_version || 'unavailable') + ' / Continuity ' + (bio.continuity || 'Not run'));
+    paragraph((bio.engine || 'Engine unavailable') + ' / ' + duration(face?.processing_time_ms) + ' / ' + (bio.outcome === 'VERIFIED' ? 'Check remaining findings.' : 'Review identity in person.'));
+  }
   const overlay=analysis?.heatmapOverlayBase64;
   const image=overlay ? (overlay.startsWith('data:') ? overlay : 'data:image/png;base64,'+overlay) : preview;
   section('Document image and forensic findings',image ? 68 : 10);
@@ -190,7 +206,7 @@ export function buildEvidenceDossier(input: Dossier) {
   if (blocks.length) table(['Finding','Severity / outcome','Recorded evidence'],[45,35,102],blocks);
   else paragraph('No evidence blocks recorded for this version.');
   section('Stage timeline');
-  const duration = (ms?:number) => ms != null && Number(ms)>0 ? ms+' ms' : 'NOT RECORDED';
+
   table(['Stage','Recorded status','Duration'],[54,69,59],[
     ['Upload','Version '+version.version_number+' stored','NOT RECORDED'],
     ['OCR',extraction ? (missing.length ? 'INCOMPLETE' : 'READ') : 'NOT READ','NOT RECORDED'],

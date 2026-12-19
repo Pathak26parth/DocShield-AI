@@ -80,6 +80,7 @@ class QualityMetrics:
     confidence: float
     is_valid: bool
     rejection_reason: Optional[str] = None
+    blurred: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -164,6 +165,7 @@ def check_image_quality(
         return QualityMetrics(
             brightness=brightness, sharpness=sharpness, face_width=w, face_height=h,
             confidence=face.confidence, is_valid=False,
+            blurred=True,
             rejection_reason=f"Face image is excessively blurry (sharpness {sharpness:.1f} < {min_sharpness}).",
         )
 

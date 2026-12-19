@@ -160,13 +160,13 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     doc.setFontSize(6);
     doc.setTextColor(colors.textMuted[0], colors.textMuted[1], colors.textMuted[2]);
     doc.text(
-      '© 2026 DocShield AI Digital Security Operations Center · Hardware-Enclave Attested Cryptographic Dossier',
+      '© 2026 DocShield AI Digital Security Operations Center · Document screening report',
       margin,
       footerY + 2.5
     );
 
     doc.text(
-      'Compliance: ICAO 9303 Checksum Engine · SOC 2 Type II Multi-Tenant Isolation · FIPS 140-3 HSM',
+      'Review unresolved identity checks before making a decision.',
       margin,
       footerY + 6.5
     );
@@ -175,7 +175,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     doc.setFont('courier', 'bold');
     doc.setTextColor(colors.accentTeal[0], colors.accentTeal[1], colors.accentTeal[2]);
     doc.text(
-      `PAGE ${pageNum} OF ${totalPages} // TEE-SIGNED: 0x9F4A`,
+      `PAGE ${pageNum} OF ${totalPages}`,
       pageWidth - margin - 58,
       footerY + 2.5
     );
@@ -217,7 +217,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
   doc.text('AI', margin + 10.5 + docShieldWidth + 3.6, y + 4.8);
 
   // Security Classification Badge (Right Side)
-  const classification = 'RESTRICTED // TEE ATTESTED';
+  const classification = 'RESTRICTED // INTERNAL';
   doc.setFont('courier', 'bold');
   doc.setFontSize(7.5);
   const classWidth = doc.getTextWidth(classification) + 6;
@@ -241,7 +241,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
   doc.setFontSize(8);
   doc.setTextColor(colors.textSecondary[0], colors.textSecondary[1], colors.textSecondary[2]);
   doc.text(
-    'Cryptographically verifiable threat telemetry, tamper analysis, and hardware enclave attestation.',
+    'Document checks, biometric outcomes and screening decisions.',
     margin,
     y
   );
@@ -258,7 +258,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     { label: 'ORGANIZATION', value: organization?.name || 'DocShield Global Security' },
     { label: 'GENERATED AT', value: formatDateTime(new Date()) },
     { label: 'DOSSIER ID', value: `DS-${(organization?.slug || 'GLOBAL').toUpperCase().substring(0, 8)}-${Date.now().toString(36).toUpperCase()}` },
-    { label: 'ATTESTATION', value: 'Intel SGX / AMD SEV' },
+    { label: 'REPORT TYPE', value: 'Screening summary' },
   ];
 
   const colWidth = contentWidth / 4; // 45.5mm
@@ -294,20 +294,20 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     {
       title: 'TOTAL SCREENED',
       val: `${totalDocs}`,
-      status: `${cleanDocs} Verified Authentic`,
+      status: `${cleanDocs} Passed`,
       color: colors.accentTeal,
     },
     {
-      title: 'FLAGGED THREATS',
+      title: 'REJECTED',
       val: `${flaggedDocs}`,
-      status: totalDocs > 0 ? `${((flaggedDocs / totalDocs) * 100).toFixed(0)}% Intercept Rate` : '0% Threats',
+      status: totalDocs > 0 ? `${((flaggedDocs / totalDocs) * 100).toFixed(0)}% Rejected` : '0% Rejected',
       color: flaggedDocs > 0 ? colors.threatRed : colors.safeGreen,
     },
     {
-      title: 'NEUTRALIZATION EFFICACY',
-      val: '100%',
-      status: 'Hardware TEE Active',
-      color: colors.safeGreen,
+      title: 'REVIEW REQUIRED',
+      val: String(totalDocs - cleanDocs - flaggedDocs),
+      status: 'Includes incomplete checks',
+      color: colors.warningAmber,
     },
   ];
 
@@ -396,17 +396,17 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(colors.safeGreen[0], colors.safeGreen[1], colors.safeGreen[2]);
-  doc.text('CRYPTOGRAPHIC ENCLAVE ATTESTATION', colBX + 4, y + 5.8);
+  doc.text('BIOMETRIC OUTCOMES', colBX + 4, y + 5.8);
 
-  const attestations = [
-    { k: 'Hardware TEE:', v: 'Intel SGX / AMD SEV-SNP (Active)' },
-    { k: 'Storage Vault:', v: 'AES-256-GCM Hardware Sealed' },
-    { k: 'Watchlists:', v: 'Interpol SLTD + UN Sanctions Live' },
-    { k: 'Merkle DAG:', v: '0x8f31b4029a7c... (Attested)' },
+  const biometricCounts = [
+    { k: 'Verified', v: documents.filter(d => d.biometric_outcome === 'VERIFIED').length },
+    { k: 'Review', v: documents.filter(d => d.biometric_outcome === 'MANUAL_REVIEW_REQUIRED').length },
+    { k: 'Adverse signal', v: documents.filter(d => ['FACE_MISMATCH','SUSPECTED_SPOOF'].includes(d.biometric_outcome || '')).length },
+    { k: 'No result', v: documents.filter(d => !d.biometric_outcome || d.biometric_outcome === 'VERIFICATION_UNAVAILABLE').length },
   ];
 
   let attY = y + 10.5;
-  attestations.forEach((item) => {
+  biometricCounts.forEach((item) => {
     doc.setFont('courier', 'normal');
     doc.setFontSize(6.2);
     doc.setTextColor(colors.textMuted[0], colors.textMuted[1], colors.textMuted[2]);
@@ -415,7 +415,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     doc.setFont('courier', 'bold');
     doc.setTextColor(colors.textPrimary[0], colors.textPrimary[1], colors.textPrimary[2]);
     const maxValW = halfWidth - 28;
-    const fittedVal = fitText(doc, item.v, maxValW);
+    const fittedVal = fitText(doc, String(item.v), maxValW);
     doc.text(fittedVal, colBX + 26, attY);
 
     attY += 6.2;
@@ -427,7 +427,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(colors.textPrimary[0], colors.textPrimary[1], colors.textPrimary[2]);
-  doc.text('LIVE CRYPTOGRAPHIC SCREENING LEDGER & AUDIT TRAIL', margin, y + 3.5);
+  doc.text('SCREENING RECORDS & AUDIT TRAIL', margin, y + 3.5);
 
   y += 5.5;
 
@@ -470,18 +470,16 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     doc.setDrawColor(colors.borderHairline[0], colors.borderHairline[1], colors.borderHairline[2]);
     doc.rect(margin, rowY, contentWidth, rowHeight, 'F');
 
-    const isThreat =
-      Number(d.risk_score || 0) > 30 ||
-      Boolean(d.has_tampering) ||
-      d.screening_verdict === 'REJECTED';
-
     let rX = margin + 3;
 
     // Document Name (w: 54)
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
     doc.setTextColor(colors.textPrimary[0], colors.textPrimary[1], colors.textPrimary[2]);
-    doc.text(fitText(doc, d.name, 50), rX, rowY + 5);
+    doc.text(fitText(doc, d.name, 50), rX, rowY + 3.1);
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(5.4);
+    doc.text(fitText(doc, 'Face / ' + (d.biometric_outcome || 'NOT_STARTED'), 50), rX, rowY + 6.1);
     rX += 54;
 
     // Category (w: 26)
@@ -494,15 +492,16 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     // Risk (w: 16)
     doc.setFont('courier', 'bold');
     doc.setFontSize(6.8);
-    const riskVal = Number(d.risk_score || (d.has_tampering ? 80 : 0));
+    const riskVal = Number(d.risk_score);
     if (riskVal >= 70) doc.setTextColor(colors.threatRed[0], colors.threatRed[1], colors.threatRed[2]);
     else if (riskVal >= 30) doc.setTextColor(colors.warningAmber[0], colors.warningAmber[1], colors.warningAmber[2]);
     else doc.setTextColor(colors.safeGreen[0], colors.safeGreen[1], colors.safeGreen[2]);
-    doc.text(`${riskVal}/100`, rX, rowY + 5);
+    doc.text(d.risk_score == null ? "N/A" : `${riskVal}/100`, rX, rowY + 5);
     rX += 16;
 
     // Verdict Badge (w: 24)
-    const verdict = d.screening_verdict || (isThreat ? 'REJECTED' : 'PASSED');
+    const verdict = d.screening_verdict === 'PASSED' && d.biometric_outcome !== 'VERIFIED'
+      ? 'REVIEW_REQUIRED' : d.screening_verdict || 'REVIEW_REQUIRED';
     if (verdict === 'REJECTED') {
       doc.setFillColor(colors.threatRedBg[0], colors.threatRedBg[1], colors.threatRedBg[2]);
       doc.setTextColor(colors.threatRed[0], colors.threatRed[1], colors.threatRed[2]);
@@ -526,8 +525,8 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     doc.setFont('courier', 'normal');
     doc.setFontSize(5.8);
     doc.setTextColor(colors.textMuted[0], colors.textMuted[1], colors.textMuted[2]);
-    const hashStr = (d.current_checksum || d.checksum || '0x49f2b1a8ac80f95326').substring(0, 15);
-    doc.text(`${hashStr}…`, rX, rowY + 5);
+    const hashStr = (d.current_checksum || d.checksum)?.substring(0, 15);
+    doc.text(hashStr ? `${hashStr}…` : "Unavailable", rX, rowY + 5);
     rX += 32;
 
     // Local Timestamp (w: 30)
@@ -545,7 +544,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(colors.textMuted[0], colors.textMuted[1], colors.textMuted[2]);
-    doc.text('No cryptographic screening events recorded in this organization.', margin + 4, y + 10);
+    doc.text('No screening events recorded in this organization.', margin + 4, y + 10);
   } else {
     // Render first page docs
     const firstPageDocs = documents.slice(0, docsPerPageFirst);
@@ -567,7 +566,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10);
         doc.setTextColor(colors.textPrimary[0], colors.textPrimary[1], colors.textPrimary[2]);
-        doc.text(`LIVE CRYPTOGRAPHIC SCREENING LEDGER (CONTINUED - PAGE ${currentPage})`, margin, contY + 4);
+        doc.text(`SCREENING RECORDS (CONTINUED - PAGE ${currentPage})`, margin, contY + 4);
         contY += 8;
 
         renderTableHeader(contY);

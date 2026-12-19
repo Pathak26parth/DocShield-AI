@@ -64,7 +64,8 @@ class FaceDetector:
         self.model_name = model_name
         self.det_size = det_size
         self.det_thresh = det_thresh
-        self.providers = providers or ["CPUExecutionProvider"]
+        import onnxruntime as ort
+        self.providers = providers or [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
         self.use_fallback = use_fallback
         self.app = None
         self._fallback_cascade = None

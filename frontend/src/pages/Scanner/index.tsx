@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import { Button, Badge, Card, SectionHeader, Input, cn, CountUp, Reveal } from '../../components/ui';
 import { SecurityRing, VerificationAnimation, ScanLine, ScannerStandbyView } from '../../components/security';
-import { CameraCapture } from '../../components/common/CameraCapture';
+import { BiometricEvidence } from '../../components/common/BiometricEvidence';
+import { CameraCapture, type LivenessCapture } from '../../components/common/CameraCapture';
 import { useOrganization } from '../../context/OrganizationContext';
 import { documentApi } from '../../lib/api/document.api';
 import { processingApi } from '../../lib/api/processing.api';
@@ -37,7 +38,10 @@ import {
   RiskLevel,
 } from '../../types';
 
-type ScanPhase = 'idle' | 'uploading' | 'extracting' | 'validating' | 'forensics' | 'ready_for_biometrics' | 'biometrics' | 'complete';
+type ScanPhase = 'idle' | 'uploading' | 'extracting' | 'validating' | 'forensics' | 'ready_for_biometrics' | 'biometrics' | 'finalizing' | 'screening_retry' | 'complete';
+
+const requiresBiometricReview = (result: FaceVerification | null) =>
+  result?.status !== 'MATCH' || result.metadata?.biometric?.outcome !== 'VERIFIED';
 
 export const ScannerPage: React.FC = () => {
   const navigate = useNavigate();
@@ -47,11 +51,12 @@ export const ScannerPage: React.FC = () => {
   const [docType, setDocType] = useState<DocType>('PASSPORT');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
-  const [referenceFace, setReferenceFace] = useState<File | null>(null);
   const [facePreview, setFacePreview] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
   // Camera capture modal state
+  const [portrait, setPortrait] = useState<string>();
+  const submitting = useRef(false);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isVerifyingFace, setIsVerifyingFace] = useState(false);
   const [faceVerifyError, setFaceVerifyError] = useState<string | null>(null);
@@ -107,7 +112,7 @@ export const ScannerPage: React.FC = () => {
       },
       ready_for_biometrics: {
         label: 'Module 4: Face Verification Ready',
-        detail: 'Modules 1–3 verified! Open live camera to perform biometric face match...',
+        detail: 'Document checks finished. Start camera verification or request manual review.',
         progress: 88
       },
       biometrics: {
@@ -120,7 +125,9 @@ export const ScannerPage: React.FC = () => {
           'Matching permit holder photo with live camera biometrics...',
         progress: 90
       },
-      complete: { label: 'Screening Complete', detail: 'Border clearance verdict & multi-factor risk dossier finalized', progress: 100 },
+      finalizing: { label: 'Saving screening', detail: 'Updating the screening with the biometric result…', progress: 95 },
+      screening_retry: { label: 'Screening incomplete', detail: 'The final verdict is pending.', progress: 95 },
+      complete: { label: faceVerification?.metadata?.biometric?.outcome === 'VERIFIED' ? 'Verification complete' : 'Automated checks ended', detail: faceVerification?.metadata?.biometric?.reason || 'See the recorded findings.', progress: faceVerification?.metadata?.biometric?.outcome === 'VERIFIED' ? 100 : 75 },
     };
     return base[currentPhase];
   };
@@ -138,80 +145,104 @@ export const ScannerPage: React.FC = () => {
     }
   };
 
-  const calibrationMissing = faceVerification?.metadata?.liveness?.reason_code === 'LIVENESS_CALIBRATION_UNAVAILABLE';
+
   const addLog = (msg: string) => {
     setLogs((prev) => [...prev, `[${new Date().toISOString().substring(11, 19)}] ${msg}`]);
   };
 
-  // Run On-Demand Live Face Verification against current document
-  const handleRunLiveFaceVerification = async (base64Image: string, livenessCapture?: any) => {
-    if (!createdDocId) {
-      setFacePreview(base64Image);
-      return;
+  const finishScreening = async (documentId: string, result: FaceVerification) => {
+    setPhase('finalizing');
+    setFaceVerifyError(null);
+    try {
+      // The screening endpoint already recalculates risk with the latest face record.
+      const updated = await screeningApi.runScreening(documentId, {faceVerificationId: result.id});
+      if (!updated?.verdict || updated.metadata?.faceVerificationId !== result.id || updated.version_id !== result.version_id ||
+          (updated.verdict === 'PASSED' && requiresBiometricReview(result))) {
+        throw new Error('The screening does not reflect the latest biometric result.');
+      }
+      setScreening(updated);
+      addLog(`[FINAL VERDICT] ${updated.verdict} (Risk Score: ${updated.overall_risk_score}/100)`);
+      try {
+        setRiskScore(await riskApi.getRiskScore(documentId, result.version_id));
+      } catch {
+        addLog('[RISK] Score breakdown unavailable.');
+      }
+      setPhase('complete');
+      setActiveTab('biometrics');
+    } catch (err) {
+      setFaceVerifyError('The biometric result was saved, but the screening could not be finalized. Retry screening without reopening the camera.');
+      addLog(`[SCREENING ERROR] ${err instanceof Error ? err.message : 'Screening failed.'}`);
+      setPhase('screening_retry');
     }
+  };
 
-    if (!livenessCapture?.videoBase64) {
-      setFaceVerifyError('Record the live camera challenge to compare faces.');
-      return;
-    }
-    setPhase('biometrics');
+  const submitBiometrics = async (capture: LivenessCapture | 'manual') => {
+    if (!createdDocId || submitting.current) return;
+    submitting.current = true;
+    setPortrait(capture === 'manual' ? undefined : capture.portrait);
+    setIsCameraOpen(false);
+    setPhase(capture === 'manual' ? 'finalizing' : 'biometrics');
     setIsVerifyingFace(true);
     setFaceVerifyError(null);
     setFaceVerification(null);
-    addLog(`[BIOMETRICS] Initiating Module 4: 1:1 ArcFace verification against document portrait...`);
-    if (livenessCapture) {
-      addLog('[LIVENESS] Submitting the captured challenge sequence for server verification...');
+    setScreening(null);
+    setRiskScore(null);
+    if (capture === 'manual') {
+      setFacePreview(null);
+      addLog('[BIOMETRICS] Recording the need for manual review. Face matching was skipped.');
+    } else if (capture.timedOut) {
+      addLog('[LIVENESS TIMEOUT] Time limit exceeded. Submitting timeout result and score.');
+    } else {
+      addLog('[LIVENESS] Live tasks verified. Proceeding to 1:1 face matching.');
     }
 
     try {
-      const result = await faceVerificationApi.verifyFace(createdDocId, {
-        livenessChallengeId: livenessCapture?.challengeId,
-        livenessNonce: livenessCapture?.nonce,
-        livenessVideoBase64: livenessCapture?.videoBase64,
+      const result = await faceVerificationApi.verifyFace(createdDocId, capture === 'manual' ? {
+        manualReview: true,
+      } : {
+        livenessChallengeId: capture.challengeId,
+        livenessNonce: capture.nonce,
       });
+      if (result.document_id !== createdDocId || (capture !== 'manual' && result.version_id !== capture.versionId)) {
+        throw new Error('Document changed. Start a new verification.');
+      }
       setFaceVerification(result);
-      const serverLiveness = result.metadata?.liveness;
-      if (serverLiveness) {
-        addLog(`[LIVENESS] Server verdict: ${serverLiveness.status}${serverLiveness.reason_code ? ` (${serverLiveness.reason_code})` : ''}${serverLiveness.reason ? ` — ${serverLiveness.reason}` : ''}`);
+      const liveness = result.metadata?.liveness;
+      if (liveness) {
+        addLog(`[LIVENESS] ${liveness.status}${liveness.reason ? ` — ${liveness.reason}` : ''}`);
       }
-      if (result.status === 'NO_FACE_DETECTED') {
-        setFaceVerifyError(result.metadata?.rejectionReason || 'No face detected in the document portrait.');
+      const report = result.metadata?.biometric;
+      if (report?.reason_code === 'LIVENESS_TIMEOUT') {
+        addLog(`[SCORE] Liveness task score: ${report.task_score ?? 0}/100 (${report.completed_tasks ?? 0}/4 tasks)`);
       }
-      if (serverLiveness && serverLiveness.status !== 'PASS') {
-        addLog('[BIOMETRICS] Comparison not run. No similarity score available.');
-      } else addLog(`[BIOMETRICS] Result: ${result.status} (Similarity: ${(result.similarity_score * 100).toFixed(1)}%, Confidence: ${(result.confidence * 100).toFixed(1)}%)`);
-
-      // Update Risk Scoring & Screening with new biometric factor
-      try {
-        const [riskRes, screeningRes] = await Promise.all([
-          riskApi.calculateRisk(createdDocId),
-          screeningApi.runScreening(createdDocId),
-        ]);
-        if (riskRes) setRiskScore(riskRes);
-        if (screeningRes) {
-          setScreening(screeningRes);
-          addLog(`[FINAL VERDICT] Clearance Verdict: ${screeningRes.verdict} (Risk Score: ${screeningRes.overall_risk_score}/100)`);
-        }
-      } catch { }
-
-      setPhase('complete');
-      setActiveTab('biometrics');
-    } catch (err: any) {
-      console.error('Face verification error:', err);
-      const msg = err.message || 'Face verification failed.';
+      if (report?.similarity != null) {
+        addLog(`[BIOMETRICS] ${report.outcome} · ${report.calibrated ? '' : 'Provisional '}cosine ${report.similarity.toFixed(4)}`);
+      }
+      await finishScreening(createdDocId, result);
+      if (report?.reason_code === 'LIVENESS_TIMEOUT') {
+        setFaceVerifyError(report.reason || 'Liveness is not verified: time limit exceeded.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not save the biometric result.';
+      setFacePreview(null);
+      setPortrait(undefined);
       setFaceVerifyError(msg);
       addLog(`[BIOMETRICS ERROR] ${msg}`);
       setPhase('ready_for_biometrics');
     } finally {
+      submitting.current = false;
       setIsVerifyingFace(false);
     }
   };
 
-  // Handle Camera Capture Callback
-  const handleCameraCapture = (base64Image: string, _blob?: Blob, livenessData?: any) => {
-    setFacePreview(base64Image);
-    setIsCameraOpen(false);
-    handleRunLiveFaceVerification(base64Image, livenessData);
+  const handleCameraCapture = (base64Image: string, _blob: Blob, capture?: LivenessCapture) => {
+    if (!capture?.challengeId || !capture?.nonce) {
+      setFaceVerifyError('Complete the live camera check to verify liveness and compare faces.');
+      setIsCameraOpen(false);
+      return;
+    }
+    setFacePreview(base64Image || null);
+    void submitBiometrics(capture);
   };
 
   // Run Real End-to-End Border Screening
@@ -231,7 +262,7 @@ export const ScannerPage: React.FC = () => {
       setFacePreview(null);
       setLogs([]);
       setPhase('uploading');
-      addLog(`[INIT] Enclave allocation: Hardware-Isolated TEE sandbox (Intel SGX)`);
+      setPortrait(undefined);
       addLog(`[INGEST] Ingesting "${fileToUpload.name}" (${(fileToUpload.size / 1024).toFixed(1)} KB) - Type: ${documentType}`);
 
       // 1. Upload Document
@@ -240,7 +271,7 @@ export const ScannerPage: React.FC = () => {
         name: fileToUpload.name,
       });
       setCreatedDocId(uploadedDoc.id);
-      addLog(`[ENCLAVE] Document ingested with SHA-256 Checksum: ${uploadedDoc.checksum?.substring(0, 16)}...`);
+      addLog('[INGEST] Document uploaded.');
 
       // 2. Trigger sequential backend pipeline execution for Modules 1, 2, and 3
       setPhase('extracting');
@@ -249,8 +280,6 @@ export const ScannerPage: React.FC = () => {
       const pipelineResult = await documentApi.verifyPipeline(uploadedDoc.id, {
         skipFaceVerification: true,
       });
-      setPipelineResult(pipelineResult);
-
       // Store pipeline result, screening, and risk score
       setPipelineResult(pipelineResult);
       if (pipelineResult.screening) setScreening(pipelineResult.screening);
@@ -277,7 +306,7 @@ export const ScannerPage: React.FC = () => {
 
       // Process Stage 1: Document Detection & OCR
       if (docStage && docStage.status === 'passed') {
-        addLog(`✓ Module 1 (OCR Extraction) & Document Detection Passed. Confidence: ${((docStage.confidence || 0.95) * 100).toFixed(0)}%`);
+        addLog(`✓ Module 1 (OCR Extraction) & Document Detection Passed. Confidence: ${docStage.confidence == null ? 'unavailable' : (docStage.confidence * 100).toFixed(0) + '%'}`);
       } else {
         const failReason = docStage?.reason || 'Document screening failed format detection.';
         addLog(`✗ Module 1 (OCR Extraction & Detection) Failed: ${failReason}`);
@@ -286,7 +315,6 @@ export const ScannerPage: React.FC = () => {
       // Process Stage 2: Document Standards & ICAO Validation
       setPhase('validating');
       addLog(`→ Running Module 2: Document Standards, Format Rules & Interpol SLTD Database...`);
-      await new Promise((r) => setTimeout(r, 400));
 
       if (valStage && valStage.status === 'passed') {
         addLog(`✓ Module 2 (Document Validation & SLTD) Passed.`);
@@ -298,18 +326,18 @@ export const ScannerPage: React.FC = () => {
       // Process Stage 3: Tampering Forensics
       setPhase('forensics');
       addLog(`→ Running Module 3: Tampering Forensics (Photo substitution, text manipulation, stamp seals)...`);
-      await new Promise((r) => setTimeout(r, 500));
 
       const tamperingOutcome = getTamperingOutcome(tampStage?.result);
+      const measuredScore = tampStage?.result?.overall_tampering_score;
+      const tampScorePercent = measuredScore == null ? 'unavailable' : Math.round(measuredScore * 100) + '%';
       if (tampStage && tampStage.status === 'passed' && tamperingOutcome === 'GENUINE') {
-        addLog(`✓ Module 3 (Tampering Forensics) Passed. Tampering Score: ${Math.round((tampStage.result?.overall_tampering_score || 0) * 100)}% (${tampStage.result?.analysis_metadata?.riskLevel || 'LOW'})`);
+        addLog(`✓ Module 3 (Tampering Forensics) Passed. Tampering Score: ${tampScorePercent} (${tampStage.result?.analysis_metadata?.riskLevel || 'LOW'})`);
       } else {
-        const tampScorePercent = Math.round((tampStage?.result?.overall_tampering_score ?? 0.8) * 100);
         const anomalyCount = tampStage?.result?.indicators?.length ?? 0;
         const failReason = tamperingOutcome === 'TAMPERED'
-          ? `Confirmed tampering (Score: ${tampScorePercent}%, ${anomalyCount} Anomalies, Risk: ${tampStage?.result?.analysis_metadata?.riskLevel || 'HIGH'})`
+          ? `Confirmed tampering (Score: ${tampScorePercent}, ${anomalyCount} Anomalies, Risk: ${tampStage?.result?.analysis_metadata?.riskLevel || 'HIGH'})`
           : tamperingOutcome === 'SUSPICIOUS'
-            ? `Forensic signals require manual review (${anomalyCount} indicators, score: ${tampScorePercent}%).`
+            ? `Forensic signals require manual review (${anomalyCount} indicators, score: ${tampScorePercent}).`
             : 'Image quality is insufficient to judge; retake or review manually.';
         addLog(tamperingOutcome === 'TAMPERED'
           ? `✗ Module 3 (Tampering Forensics): ${failReason}`
@@ -371,8 +399,8 @@ export const ScannerPage: React.FC = () => {
     setPhase('idle');
     setSelectedFile(null);
     setFilePreview(null);
-    setReferenceFace(null);
     setFacePreview(null);
+    setPortrait(undefined);
     setExtraction(null);
     setTampering(null);
     setFaceVerification(null);
@@ -739,11 +767,12 @@ export const ScannerPage: React.FC = () => {
     (screening && screening.verdict === 'REJECTED') ||
     scoreBreakdown?.tamperingOutcome === 'TAMPERED' ||
     scoreBreakdown?.semanticOverride?.applied === true ||
-    (pipelineResult?.pipeline_status === 'stopped') ||
+    (pipelineResult?.pipeline_status === 'stopped' && !screening) ||
     isDocTypeMismatch();
   const isReview = !isRejected && (
     (riskScore && riskScore.risk_score >= 25)
       || screening?.verdict === 'REVIEW_REQUIRED'
+      || faceVerification?.metadata?.biometric?.outcome !== 'VERIFIED'
       || scoreBreakdown?.tamperingOutcome === 'INCONCLUSIVE'
       || scoreBreakdown?.qualityReview?.required === true
   );
@@ -759,8 +788,10 @@ export const ScannerPage: React.FC = () => {
         documentId={createdDocId || undefined}
         onClose={() => setIsCameraOpen(false)}
         onCapture={handleCameraCapture}
+        documentPreview={filePreview}
+        onManualReviewRequired={() => submitBiometrics('manual')}
         title="Live Traveler Biometric Verification"
-        subtitle="Align the subject's face inside the reticle to run 1:1 ArcFace matching."
+        subtitle="Follow the live prompts inside the guide to verify liveness and run 1:1 ArcFace matching."
       />
 
       <Reveal className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
@@ -929,7 +960,7 @@ export const ScannerPage: React.FC = () => {
                 <div data-lenis-prevent className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[10px] text-[var(--text-3)] max-h-56 overflow-y-auto space-y-1.5 custom-scrollbar">
                   <div className="text-[9px] uppercase font-bold text-[var(--text-2)] border-b border-[var(--border)] pb-1 mb-1 flex items-center justify-between">
                     <span>BORDER SECURITY TELEMETRY STREAM</span>
-                    {isVerifyingFace && <span className="text-[var(--accent)] animate-pulse">● BIOMETRICS MATCHING...</span>}
+                    {phase === 'biometrics' && <span className="text-[var(--accent)] animate-pulse">● BIOMETRICS MATCHING...</span>}
                   </div>
                   {logs.map((l, idx) => (
                     <div key={idx} className={idx === logs.length - 1 ? 'text-[var(--accent)] font-bold' : ''}>
@@ -937,6 +968,13 @@ export const ScannerPage: React.FC = () => {
                     </div>
                   ))}
                 </div>
+
+                {faceVerifyError && (
+                  <p role="alert" className="text-sm text-[var(--threat)] font-mono">{faceVerifyError}</p>
+                )}
+                {phase === 'screening_retry' && createdDocId && faceVerification && (
+                  <Button onClick={() => finishScreening(createdDocId, faceVerification)}>Retry screening</Button>
+                )}
 
                 {/* Module 4 Biometrics Action Prompt when ready_for_biometrics */}
                 {phase === 'ready_for_biometrics' && (
@@ -966,26 +1004,10 @@ export const ScannerPage: React.FC = () => {
                         onClick={() => setIsCameraOpen(true)}
                         icon={<Camera className="w-4 h-4" />}
                       >
-                        {facePreview ? 'Retake Live Selfie via Camera' : 'Open Live Camera'}
+                        Open Live Camera
                       </Button>
                     </div>
 
-                    {facePreview && (
-                      <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <img src={facePreview} alt="Live subject" className="w-8 h-8 rounded-full object-cover border border-[var(--safe)] shadow-sm" />
-                          <span className="text-[11px] text-[var(--safe)] font-mono font-bold">✓ Live Face Attached</span>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => setIsCameraOpen(true)}
-                          loading={isVerifyingFace}
-                        >
-                          Start Live Challenge
-                        </Button>
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -1001,7 +1023,7 @@ export const ScannerPage: React.FC = () => {
                         loading={isVerifyingFace}
                         icon={<Camera className="w-4 h-4 text-[var(--safe)]" />}
                       >
-                        Re-Verify with Live Webcam
+                        Retry biometric verification
                       </Button>
                     )}
 
@@ -1026,46 +1048,50 @@ export const ScannerPage: React.FC = () => {
 
           {/* Right Column: Comprehensive Screening Dossier (P8 Modules 1 to 4) */}
           <div className="lg:col-span-7">
-            {phase !== 'complete' && !screening ? (
+            {phase === 'finalizing' || phase === 'screening_retry' ? (
+              <Card className="p-5" role="status">{getPhaseInfo(phase, docType).detail}</Card>
+            ) : phase === 'biometrics' ? (
+              <Card className="p-5" role="status">Running 1:1 face matching against the authenticated document...</Card>
+            ) : phase !== 'complete' && !screening && phase !== 'ready_for_biometrics' ? (
               <ScannerStandbyView selectedDocType={docType} />
             ) : (
               <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
                 {/* 1. Executive Verdict Card */}
-                {!faceVerification && !error && (phase === 'ready_for_biometrics' || phase === 'biometrics' || isVerifyingFace || phase !== 'complete') ? (
+                {!faceVerification && !error && (phase === 'ready_for_biometrics' || isVerifyingFace || phase !== 'complete') ? (
                   <Card className="p-5 border-[var(--border-accent)] border-[var(--accent)]/50 bg-[var(--surface)]/90 shadow-[0_0_20px_rgba(0,184,169,0.08)]">
                     <div className="flex items-start justify-between flex-wrap gap-4 mb-4">
                       <div>
                         <div className="flex items-center gap-2 mb-1.5">
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold uppercase tracking-wider text-white shadow-sm bg-[var(--accent)] flex items-center gap-1.5">
                             <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                            {isVerifyingFace || phase === 'biometrics'
+                            {isVerifyingFace
                               ? '⏳ BIOMETRIC VERIFICATION IN PROCESS...'
                               : '⏳ AWAITING 1:1 BIOMETRIC VERIFICATION'}
                           </span>
                           <Badge variant="accent" size="sm">
-                            {isVerifyingFace || phase === 'biometrics' ? 'STEP 4 MATCHING' : 'STEP 4 PENDING'}
+                            {isVerifyingFace ? 'STEP 4 MATCHING' : 'STEP 4 PENDING'}
                           </Badge>
                         </div>
 
                         <div className="text-2xl sm:text-3xl font-bold font-mono text-[var(--accent)] flex items-baseline gap-2">
                           <span>--</span>
                           <span className="text-sm text-[var(--text-3)] font-normal font-mono">
-                            / 100 Risk Score ({isVerifyingFace || phase === 'biometrics' ? 'Face Match In Progress' : 'Pending Face Match'})
+                            / 100 Risk Score ({isVerifyingFace ? 'Face Match In Progress' : 'Pending Face Match'})
                           </span>
                         </div>
                         <p className="text-xs text-[var(--text-2)] mt-1.5 font-mono">
-                          {isVerifyingFace || phase === 'biometrics'
+                          {isVerifyingFace
                             ? 'Evaluating 1:1 ArcFace cosine similarity and active challenge liveness against document portrait... Final risk score locked until completion.'
                             : 'Modules 1, 2 & 3 verified! Final clearance verdict and overall risk score will be computed once live traveler face match is performed.'}
                         </p>
                       </div>
 
                       <SecurityRing
-                        progress={isVerifyingFace || phase === 'biometrics' ? 90 : 75}
+                        progress={isVerifyingFace ? 90 : 75}
                         status="scanning"
                         size={76}
                         strokeWidth={4}
-                        label={isVerifyingFace || phase === 'biometrics' ? 'Matching' : 'Pending'}
+                        label={isVerifyingFace ? 'Matching' : 'Pending'}
                       />
                     </div>
 
@@ -1082,7 +1108,7 @@ export const ScannerPage: React.FC = () => {
                       <div className="p-2 rounded bg-[var(--accent)]/15 border border-[var(--accent)]/40 text-[var(--accent)] animate-pulse">
                         <span className="text-[9px] text-[var(--accent)] block">BIOMETRIC (20)</span>
                         <span className="font-bold">
-                          {isVerifyingFace || phase === 'biometrics' ? '● Matching...' : '⏳ Awaiting'}
+                          {isVerifyingFace ? '● Matching...' : '⏳ Awaiting'}
                         </span>
                       </div>
                       <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]">
@@ -1119,17 +1145,14 @@ export const ScannerPage: React.FC = () => {
                         </p>
                       </div>
 
-                      <SecurityRing
-                        progress={100 - risk}
-                        status={verdict === 'PASSED' ? 'verified' : verdict === 'REVIEW_REQUIRED' ? 'scanning' : 'threat'}
-                        size={76}
-                        strokeWidth={4}
-                        label={verdict === 'PASSED' ? 'Authentic' : 'Threat'}
-                      />
+                      <p className="text-sm font-semibold" style={{ color: verdictColor }}>
+                        {faceVerification?.metadata?.biometric?.outcome === 'VERIFIED' ? 'Identity verified' :
+                          'Identity unverified · Risk points alone cannot establish identity'}
+                      </p>
                     </div>
 
                     {/* Multi-Factor Score Breakdown */}
-                    <div className="grid grid-cols-4 gap-2 pt-3 border-t border-[var(--border)] text-center text-xs font-mono">
+                    {scoreBreakdown && <div className="grid grid-cols-4 gap-2 pt-3 border-t border-[var(--border)] text-center text-xs font-mono">
                       <div className="p-2 rounded bg-[var(--surface)]">
                         <span className="text-[9px] text-[var(--text-3)] block">TAMPERING</span>
                         <span className="font-bold text-[var(--text-1)]">{riskScore?.score_breakdown.tamperingScore ?? 0} pts</span>
@@ -1146,7 +1169,7 @@ export const ScannerPage: React.FC = () => {
                         <span className="text-[9px] text-[var(--text-3)] block">OCR QUALITY · REVIEW ONLY</span>
                         <span className="font-bold text-[var(--text-1)]">{riskScore?.score_breakdown.ocrQualityScore ?? 0} pts</span>
                       </div>
-                    </div>
+                    </div>}
                     {scoreBreakdown?.evidenceBlocks && (
                       <div className="mt-3 space-y-1.5 border-t border-[var(--border)] pt-3 text-[10px] font-mono">
                         {scoreBreakdown.evidenceBlocks.map((block) => (
@@ -1231,7 +1254,7 @@ export const ScannerPage: React.FC = () => {
                               : 'New Format (TD3-2021+)'}
                           </Badge>
                         )}
-                        <Badge variant="safe" size="sm">Confidence: {((extraction?.confidence_score || 0.95) * 100).toFixed(0)}%</Badge>
+                        <Badge variant="safe" size="sm">Confidence: {extraction?.confidence_score == null ? 'unavailable' : (extraction.confidence_score * 100).toFixed(0) + '%'}</Badge>
                       </div>
                     </div>
 
@@ -1699,266 +1722,29 @@ export const ScannerPage: React.FC = () => {
                   </Card>
                 )}
 
-                {/* Tab 5: Module 4 Biometric Face Match */}
                 {activeTab === 'biometrics' && (
                   <Card className="p-4 space-y-4">
-                    <div className="flex items-center justify-between border-b border-[var(--border)] pb-2 flex-wrap gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold font-mono uppercase text-[var(--text-1)] flex items-center gap-1.5">
-                          <Scan className="w-4 h-4 text-[var(--accent)]" />
-                          Module 4: 1:1 Biometric Face Verification
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {faceVerification?.metadata?.liveness && (
-                          <Badge
-                            variant={
-                              faceVerification.metadata.liveness.status === 'PASS'
-                                ? 'safe'
-                                : ['LIVENESS_FAILED', 'FAIL'].includes(faceVerification.metadata.liveness.status)
-                                  ? 'threat'
-                                  : 'warning'
-                            }
-                            size="sm"
-                            dot
-                          >
-                            {faceVerification.metadata.liveness.status === 'PASS'
-                              ? '✓ SERVER VERIFIED LIVENESS'
-                              : ['LIVENESS_FAILED', 'FAIL'].includes(faceVerification.metadata.liveness.status)
-                                ? 'LIVENESS FAILED · COMPARISON NOT RUN'
-                                : calibrationMissing ? 'MANUAL REVIEW · MATCH NOT RUN' : '⚠ LIVENESS INCONCLUSIVE · RETAKE OR REVIEW'}
-                          </Badge>
-                        )}
-                        {!faceVerification?.status?.startsWith('LIVENESS_') && <Badge
-                          variant={
-                            faceVerification?.status === 'MATCH'
-                              ? 'safe'
-                              : faceVerification?.status === 'NO_MATCH'
-                                ? 'threat'
-                                : phase === 'ready_for_biometrics'
-                                  ? 'accent'
-                                  : 'warning'
-                          }
-                          size="sm"
-                          dot
-                        >
-                          {faceVerification?.status === 'MATCH'
-                            ? '✓ MATCH'
-                            : faceVerification?.status === 'NO_MATCH'
-                              ? '⛔ NO MATCH / MISMATCH'
-                              : faceVerification?.status === 'NO_FACE_DETECTED'
-                                ? '⚠ NO FACE DETECTED'
-                              : faceVerification?.status === 'LIVENESS_FAILED'
-                                ? 'LIVENESS FAILED · COMPARISON NOT RUN'
-                                : faceVerification?.status === 'LIVENESS_INCONCLUSIVE'
-                                  ? '⚠ LIVENESS INCONCLUSIVE · RETAKE OR REVIEW'
-                                : phase === 'ready_for_biometrics'
-                                  ? 'UNLOCKED / WAITING'
-                                  : faceVerification?.status || 'PENDING'}
-                        </Badge>}
-                      </div>
-                    </div>
-
-                    {/* Error Banner */}
-                    {(faceVerifyError || (faceVerification?.metadata?.rejectionReason && faceVerification?.status !== 'MATCH')) && (
-                      <div className={`p-3 rounded-lg border text-xs font-mono flex items-center justify-between ${['LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification?.status || '') ? 'bg-[var(--warning)]/10 border-[var(--warning)]/30 text-[var(--warning)]' : 'bg-[var(--threat)]/10 border-[var(--threat)]/30 text-[var(--threat)]'}`}>
-                        <span>
-                          {calibrationMissing ? 'The server needs validated liveness settings. A new selfie cannot resolve this. Request manual review.' : faceVerifyError || faceVerification?.metadata?.liveness?.reason || faceVerification?.metadata?.rejectionReason || 'Face verification rejected.'}
-                        </span>
-                        {faceVerifyError && (
-                          <Button size="sm" variant="ghost" onClick={() => setFaceVerifyError(null)}>Dismiss</Button>
-                        )}
+                    <h3 className="text-sm font-mono font-bold">Module 4 · 1:1 face verification</h3>
+                    {faceVerifyError && (
+                      <div role="alert" className="p-3 rounded-lg border border-[var(--threat)]/40 bg-[var(--threat)]/10 text-xs font-mono text-[var(--threat)]">
+                        {faceVerifyError}
                       </div>
                     )}
-
-                    {!faceVerification && phase === 'ready_for_biometrics' ? (
-                      <div className="p-6 rounded-xl border border-[var(--accent)] bg-[var(--surface-raised)] text-center space-y-3">
-                        <div className="w-12 h-12 rounded-2xl bg-[var(--accent-muted)] text-[var(--accent)] flex items-center justify-center mx-auto text-xl shadow-md">
-                          📷
-                        </div>
-                        <h4 className="text-sm font-bold font-mono text-[var(--text-1)]">
-                          Module 4 Unlocked: Awaiting Live Traveler Camera
-                        </h4>
-                        <p className="text-xs text-[var(--text-2)] font-mono max-w-md mx-auto leading-relaxed">
-                          Modules 1, 2, and 3 have completed and validated the document credentials. Please activate the live camera to perform biometric face verification and finalize clearance.
-                        </p>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          className="font-bold shadow-[0_0_15px_rgba(0,184,169,0.3)] animate-pulse"
-                          onClick={() => setIsCameraOpen(true)}
-                          icon={<Camera className="w-4 h-4" />}
-                        >
-                          Open Live Camera
-                        </Button>
-                      </div>
-                    ) : !faceVerification && phase === 'complete' ? (
-                      <div className="p-6 rounded-xl border border-[var(--threat)]/40 bg-[var(--threat)]/5 text-center space-y-2">
-                        <div className="w-10 h-10 rounded-full bg-[var(--threat)]/20 text-[var(--threat)] flex items-center justify-center mx-auto text-lg">
-                          ⛔
-                        </div>
-                        <h4 className="text-xs font-bold font-mono text-[var(--threat)] uppercase">
-                          Module 4 Biometric Verification Blocked
-                        </h4>
-                        <p className="text-xs text-[var(--text-3)] font-mono max-w-md mx-auto">
-                          Biometric comparison cannot be performed because this identity credential failed preliminary validation / tampering checks.
-                        </p>
-                      </div>
-                    ) : (
+                    {faceVerification ? (
                       <>
-                        {/* Dual portrait comparison */}
-                        <div className="grid grid-cols-2 gap-4 text-center">
-                          {/* 1. Document Portrait */}
-                          <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] flex flex-col items-center">
-                            <span className="text-[10px] font-mono text-[var(--text-3)] uppercase block mb-2 font-bold">
-                              1. Document Portrait
-                            </span>
-                            {filePreview ? (
-                              <img src={filePreview} alt="Document" className="w-24 h-28 rounded-lg object-contain bg-[var(--surface-alt)] border border-[var(--border-accent)] shadow-sm" />
-                            ) : (
-                              <div className="w-24 h-28 rounded-lg bg-[var(--surface-alt)] border border-[var(--border-accent)] flex items-center justify-center text-3xl">
-                                📄
-                              </div>
-                            )}
-                            <span className="mt-2 text-[10px] text-[var(--text-2)] font-mono">
-                              {selectedFile?.name || 'Document ID'}
-                            </span>
-                            <span className="text-[9px] text-[var(--safe)] font-mono mt-0.5">
-                              {faceVerification?.face_detected_in_doc ? '✓ Face Detected' : faceVerification?.status === 'NO_FACE_DETECTED' ? 'No portrait' : 'Not checked'}
+                        <BiometricEvidence result={faceVerification} portrait={portrait} preview={facePreview}/>
+                        {riskScore && faceVerification.metadata?.biometric?.reason_code === 'LIVENESS_TIMEOUT' && (
+                          <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] text-xs font-mono flex items-center justify-between">
+                            <span className="text-[var(--text-2)]">Biometric Risk Penalty (Liveness Timeout)</span>
+                            <span className="font-bold text-[var(--threat)]">
+                              +{riskScore.score_breakdown?.biometricScore ?? 0} pts · Overall Risk {riskScore.risk_score}/100
                             </span>
                           </div>
-
-                          {/* 2. Live Webcam Photo */}
-                          <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] flex flex-col items-center">
-                            <span className="text-[10px] font-mono text-[var(--text-3)] uppercase block mb-2 font-bold flex items-center gap-1 justify-center">
-                              <Camera className="w-3 h-3 text-[var(--safe)]" />
-                              2. Live Traveler Capture
-                            </span>
-                            {facePreview ? (
-                              <div className="relative group">
-                                <img src={facePreview} alt="Live subject" className="w-24 h-28 rounded-lg object-cover border-2 border-[var(--safe)] shadow-md" />
-                                <button
-                                  onClick={() => setIsCameraOpen(true)}
-                                  className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center text-[10px] font-mono text-white font-bold"
-                                >
-                                  Retake
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                onClick={() => setIsCameraOpen(true)}
-                                className="w-24 h-28 rounded-lg border-2 border-dashed border-[var(--safe)]/50 hover:border-[var(--safe)] bg-[var(--safe)]/5 hover:bg-[var(--safe)]/10 transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer text-xs font-mono text-[var(--safe)]"
-                              >
-                                <Camera className="w-6 h-6" />
-                                <span className="text-[10px] font-bold">Open Camera</span>
-                              </button>
-                            )}
-                            <span className="mt-2 text-[10px] text-[var(--safe)] font-mono">
-                              {facePreview ? 'Capture preview' : 'No Live Capture'}
-                            </span>
-                            {faceVerification?.metadata?.liveness && (
-                              <span className="text-[9px] font-mono mt-0.5 text-[var(--text-3)]">
-                                Liveness: {faceVerification.metadata.liveness.status}
-                                {faceVerification.metadata.liveness.reason_code ? ` · ${faceVerification.metadata.liveness.reason_code}` : ''}
-                              </span>
-                            )}
-                            {faceVerification?.metadata?.liveness?.retake_hint && (
-                              <span className="text-[9px] font-mono mt-1 text-[var(--warning)]">
-                                {faceVerification.metadata.liveness.retake_hint}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Biometric Similarity & Telemetry */}
-                        <div className="p-4 rounded-xl bg-[var(--surface-raised)] border border-[var(--border)] space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-mono text-[var(--text-2)]">Facial ArcFace Similarity:</span>
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="text-lg font-bold font-mono"
-                                style={{
-                                  color:
-                                    faceVerification?.status === 'MATCH'
-                                      ? 'var(--safe)'
-                                      : faceVerification?.status === 'NO_MATCH'
-                                        ? 'var(--threat)'
-                                        : 'var(--text-1)',
-                                }}
-                              >
-                                {faceVerification && !['LIVENESS_FAILED', 'LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification.status)
-                                  ? `${(faceVerification.similarity_score * 100).toFixed(1)}%`
-                                  : 'Not run'}
-                              </span>
-                              <span className="text-[10px] text-[var(--text-3)] font-mono">
-                                (Threshold: {((faceVerification?.match_threshold ?? 0.45) * 100).toFixed(1)}%)
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Similarity Meter Bar */}
-                          <div className="h-2 w-full rounded-full bg-[var(--surface)] overflow-hidden">
-                            <motion.div
-                              className="h-full rounded-full"
-                              style={{
-                                backgroundColor:
-                                  faceVerification?.status === 'MATCH'
-                                    ? 'var(--safe)'
-                                    : faceVerification?.status === 'NO_MATCH'
-                                      ? 'var(--threat)'
-                                      : 'var(--accent)',
-                              }}
-                              initial={{ width: 0 }}
-                              animate={{ width: `${Math.min(100, Math.max(5, (faceVerification?.similarity_score ?? 0) * 100))}%` }}
-                              transition={{ duration: 0.5 }}
-                            />
-                          </div>
-
-                          {/* Quality & Confidence details */}
-                          <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--border)] text-center text-[10px] font-mono">
-                            <div className="p-1.5 rounded bg-[var(--surface)]">
-                              <span className="text-[var(--text-3)] block">CONFIDENCE</span>
-                              <span className="font-bold text-[var(--text-1)]">
-                                {faceVerification?.confidence ? `${(faceVerification.confidence * 100).toFixed(0)}%` : '—'}
-                              </span>
-                            </div>
-                            <div className="p-1.5 rounded bg-[var(--surface)]">
-                              <span className="text-[var(--text-3)] block">SHARPNESS</span>
-                              <span className="font-bold text-[var(--safe)]">
-                                {faceVerification?.metadata?.doc_quality?.sharpness
-                                  ? `${faceVerification.metadata.doc_quality.sharpness.toFixed(0)} var`
-                                  : 'Not measured'}
-                              </span>
-                            </div>
-                            <div className="p-1.5 rounded bg-[var(--surface)]">
-                              <span className="text-[var(--text-3)] block">FACE FRAMES</span>
-                              <span className="font-bold text-[var(--text-1)]">
-                                {faceVerification?.metadata?.liveness?.sampled_face_frames ?? 'Not measured'}
-                              </span>
-                            </div>
-                            <div className="p-1.5 rounded bg-[var(--surface)]">
-                              <span className="text-[var(--text-3)] block">LATENCY</span>
-                              <span className="font-bold text-[var(--text-2)]">
-                                {faceVerification?.processing_time_ms ?? 0} ms
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Camera Trigger action button */}
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          className="w-full"
-                          onClick={() => setIsCameraOpen(true)}
-                          loading={isVerifyingFace}
-                          icon={<Camera className="w-4 h-4" />}
-                        >
-                          {facePreview ? 'Capture & Re-Verify Traveler Face' : 'Open Camera & Match Live Face'}
-                        </Button>
+                        )}
                       </>
-                    )}
+                    ) : <p className="text-sm">{phase === 'ready_for_biometrics' ? 'Waiting for camera consent.' : 'Document checks stopped before face verification.'}</p>}
+                    {(faceVerification || phase === 'ready_for_biometrics') &&
+                      <Button onClick={() => setIsCameraOpen(true)}>{faceVerification ? 'Retry verification' : 'Open camera'}</Button>}
                   </Card>
                 )}
               </motion.div>

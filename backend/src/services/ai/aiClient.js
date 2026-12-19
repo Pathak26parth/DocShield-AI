@@ -9,21 +9,40 @@ export class AiClient {
     return `${env.AI_SERVICE_URL.replace(/\/$/, '')}${pathname}`;
   }
 
-  async livenessReadiness() {
+  async biometricHealth() {
     try {
       const response = await fetch(this._serviceUrl('/api/v1/face/liveness/readiness'), {
         signal: AbortSignal.timeout(5000),
       });
-      if (!response.ok) return 'unavailable';
-      const { calibrated } = await response.json();
-      return calibrated === true ? 'ready' : calibrated === false ? 'uncalibrated' : 'unavailable';
-    } catch {
-      return 'unavailable';
-    }
+      if (response.ok) {
+        const health = await response.json();
+        if (health.version === 'docshield-live-v4' && health.models_ready === true &&
+            health.face_model === 'buffalo_s' && health.duration_seconds === 150 &&
+            (health.mode === 'ready' && health.calibrated === true ||
+             health.mode === 'research' && health.calibrated === false && env.NODE_ENV !== 'production')) return health;
+        return { mode: 'unavailable', reason: health.reason || 'Restart the AI service with the current biometric engine.' };
+      }
+    } catch { /* handled as unavailable */ }
+    return { mode: 'unavailable', reason: 'Cannot reach the biometric service. Check the AI server and retry.' };
   }
 
-  async _postForm(url, formData, label) {
-    const response = await fetch(url, { method: 'POST', body: formData });
+  async faceQuality(bytes, document = false) {
+    const form = new FormData();
+    form.append('file', new Blob([bytes]), document ? 'document' : 'preview.jpg');
+    return this._postForm(this._serviceUrl('/api/v1/face/quality?document=' + document), form, 'Face quality', 8000);
+  }
+
+  async guided(operation, entry, bytes) {
+    const form = new FormData();
+    form.append('key', entry.key);
+    form.append('operation', operation);
+    if (bytes) form.append('file', new Blob([bytes]), operation === 'sample' ? 'frame.jpg' : 'document');
+    if (operation === 'sample') form.append('actions', JSON.stringify(entry.actions));
+    return this._postForm(this._serviceUrl('/api/v1/face/guided'), form, 'Guided verification', 8000);
+  }
+
+  async _postForm(url, formData, label, timeout) {
+    const response = await fetch(url, { method: 'POST', body: formData, signal: timeout ? AbortSignal.timeout(timeout) : undefined });
     if (!response.ok) {
       const errText = await response.text();
       throw new Error(`FastAPI ${label} failed with status ${response.status}: ${errText}`);

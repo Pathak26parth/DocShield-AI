@@ -239,6 +239,7 @@ export interface VaultDocument {
   has_tampering?: boolean;
   tampering_score?: number;
   face_status?: string;
+  biometric_outcome?: string;
   face_similarity?: number;
   risk_score?: number;
   risk_level?: RiskLevel;
@@ -576,20 +577,47 @@ export interface ForensicAnalysisResponse {
 
 export type FaceVerificationStatus = 'MATCH' | 'NO_MATCH' | 'INCONCLUSIVE' | 'NO_FACE_DETECTED' | 'LIVENESS_FAILED' | 'LIVENESS_INCONCLUSIVE';
 
+export interface BiometricReport {
+  outcome: 'VERIFIED' | 'SUSPECTED_SPOOF' | 'FACE_MISMATCH' | 'MANUAL_REVIEW_REQUIRED' | 'VERIFICATION_UNAVAILABLE';
+  liveness: 'NOT_STARTED' | 'IN_PROGRESS' | 'LIVE' | 'SPOOF_DETECTED' | 'INCONCLUSIVE' | 'UNAVAILABLE';
+  comparison: 'NOT_RUN' | 'IN_PROGRESS' | 'MATCH' | 'NO_MATCH' | 'INCONCLUSIVE' | 'UNAVAILABLE';
+  active?: string;
+  passive?: string;
+  continuity?: string;
+  calibrated?: boolean;
+  calibration_version?: string;
+  similarity?: number | null;
+  spoof_score?: number;
+  sampled_face_frames?: number;
+  blurred_frames?: number;
+  face_model?: string;
+  aggregate_frames?: number;
+  doc_quality?: {count: number; ok: boolean; brightness?: number; sharpness?: number};
+  live_quality?: BiometricReport['doc_quality'];
+  engine?: string;
+  inference_ms?: number;
+  completed_tasks?: number;
+  task_score?: number;
+  elapsed_ms?: number;
+  reason: string;
+  reason_code: string;
+}
+
 export interface FaceVerification {
   id: string;
   document_id: string;
   version_id: string;
   organization_id: string;
   status: FaceVerificationStatus;
-  similarity_score: number;
-  confidence: number;
-  match_threshold: number;
+  similarity_score: number | null;
+  confidence: number | null;
+  match_threshold: number | null;
   model_name: string;
   face_detected_in_doc: boolean;
   reference_face_provided: boolean;
   processing_time_ms: number;
   metadata: {
+    biometric?: BiometricReport;
     faceBoundingBox?: { x: number; y: number; width: number; height: number };
     facialLandmarksDetected?: number;
     illuminationScore?: number;
