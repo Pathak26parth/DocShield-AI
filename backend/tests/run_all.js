@@ -7,6 +7,7 @@ const testFiles = [
   'tests/auth.test.js',
   'tests/organization.test.js',
   'tests/document.test.js',
+  'tests/documentOwner.test.js',
   'tests/processing.test.js',
   'tests/analysis.test.js',
   'tests/tampering.test.js',

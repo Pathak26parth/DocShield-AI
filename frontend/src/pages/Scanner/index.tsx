@@ -138,6 +138,7 @@ export const ScannerPage: React.FC = () => {
     }
   };
 
+  const calibrationMissing = faceVerification?.metadata?.liveness?.reason_code === 'LIVENESS_CALIBRATION_UNAVAILABLE';
   const addLog = (msg: string) => {
     setLogs((prev) => [...prev, `[${new Date().toISOString().substring(11, 19)}] ${msg}`]);
   };
@@ -149,9 +150,14 @@ export const ScannerPage: React.FC = () => {
       return;
     }
 
+    if (!livenessCapture?.videoBase64) {
+      setFaceVerifyError('Record the live camera challenge to compare faces.');
+      return;
+    }
     setPhase('biometrics');
     setIsVerifyingFace(true);
     setFaceVerifyError(null);
+    setFaceVerification(null);
     addLog(`[BIOMETRICS] Initiating Module 4: 1:1 ArcFace verification against document portrait...`);
     if (livenessCapture) {
       addLog('[LIVENESS] Submitting the captured challenge sequence for server verification...');
@@ -159,7 +165,6 @@ export const ScannerPage: React.FC = () => {
 
     try {
       const result = await faceVerificationApi.verifyFace(createdDocId, {
-        referenceFaceBase64: base64Image,
         livenessChallengeId: livenessCapture?.challengeId,
         livenessNonce: livenessCapture?.nonce,
         livenessVideoBase64: livenessCapture?.videoBase64,
@@ -172,7 +177,9 @@ export const ScannerPage: React.FC = () => {
       if (result.status === 'NO_FACE_DETECTED') {
         setFaceVerifyError(result.metadata?.rejectionReason || 'No face detected in the document portrait.');
       }
-      addLog(`[BIOMETRICS] Result: ${result.status} (Similarity: ${(result.similarity_score * 100).toFixed(1)}%, Confidence: ${(result.confidence * 100).toFixed(1)}%)`);
+      if (serverLiveness && serverLiveness.status !== 'PASS') {
+        addLog('[BIOMETRICS] Comparison not run. No similarity score available.');
+      } else addLog(`[BIOMETRICS] Result: ${result.status} (Similarity: ${(result.similarity_score * 100).toFixed(1)}%, Confidence: ${(result.confidence * 100).toFixed(1)}%)`);
 
       // Update Risk Scoring & Screening with new biometric factor
       try {
@@ -781,8 +788,8 @@ export const ScannerPage: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
-                  {(['PASSPORT', 'NATIONAL_ID', 'DRIVING_LICENSE', 'PERMIT'] as DocType[]).map((t) => (
+                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 mb-4">
+                  {(['PASSPORT', 'VISA', 'NATIONAL_ID', 'DRIVING_LICENSE', 'PERMIT'] as DocType[]).map((t) => (
                     <button
                       key={t}
                       onClick={() => setDocType(t)}
@@ -972,10 +979,10 @@ export const ScannerPage: React.FC = () => {
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() => handleRunLiveFaceVerification(facePreview)}
+                          onClick={() => setIsCameraOpen(true)}
                           loading={isVerifyingFace}
                         >
-                          Verify Face Now
+                          Start Live Challenge
                         </Button>
                       </div>
                     )}
@@ -1065,7 +1072,7 @@ export const ScannerPage: React.FC = () => {
                     {/* Multi-Factor Score Breakdown */}
                     <div className="grid grid-cols-4 gap-2 pt-3 border-t border-[var(--border)] text-center text-xs font-mono">
                       <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]">
-                        <span className="text-[9px] text-[var(--text-3)] block">TAMPERING (40)</span>
+                        <span className="text-[9px] text-[var(--text-3)] block">TAMPERING (100)</span>
                         <span className="font-bold text-[var(--safe)]">{riskScore?.score_breakdown.tamperingScore ?? 0} pts</span>
                       </div>
                       <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)]">
@@ -1713,11 +1720,11 @@ export const ScannerPage: React.FC = () => {
                             {faceVerification.metadata.liveness.status === 'PASS'
                               ? '✓ SERVER VERIFIED LIVENESS'
                               : ['LIVENESS_FAILED', 'FAIL'].includes(faceVerification.metadata.liveness.status)
-                                ? '⛔ LIVENESS FAILED · NO MATCH'
-                                : '⚠ LIVENESS INCONCLUSIVE · RETAKE OR REVIEW'}
+                                ? 'LIVENESS FAILED · COMPARISON NOT RUN'
+                                : calibrationMissing ? 'MANUAL REVIEW · MATCH NOT RUN' : '⚠ LIVENESS INCONCLUSIVE · RETAKE OR REVIEW'}
                           </Badge>
                         )}
-                        <Badge
+                        {!faceVerification?.status?.startsWith('LIVENESS_') && <Badge
                           variant={
                             faceVerification?.status === 'MATCH'
                               ? 'safe'
@@ -1737,13 +1744,13 @@ export const ScannerPage: React.FC = () => {
                               : faceVerification?.status === 'NO_FACE_DETECTED'
                                 ? '⚠ NO FACE DETECTED'
                               : faceVerification?.status === 'LIVENESS_FAILED'
-                                ? '⛔ LIVENESS FAILED · NO MATCH'
+                                ? 'LIVENESS FAILED · COMPARISON NOT RUN'
                                 : faceVerification?.status === 'LIVENESS_INCONCLUSIVE'
                                   ? '⚠ LIVENESS INCONCLUSIVE · RETAKE OR REVIEW'
                                 : phase === 'ready_for_biometrics'
                                   ? 'UNLOCKED / WAITING'
                                   : faceVerification?.status || 'PENDING'}
-                        </Badge>
+                        </Badge>}
                       </div>
                     </div>
 
@@ -1751,7 +1758,7 @@ export const ScannerPage: React.FC = () => {
                     {(faceVerifyError || (faceVerification?.metadata?.rejectionReason && faceVerification?.status !== 'MATCH')) && (
                       <div className={`p-3 rounded-lg border text-xs font-mono flex items-center justify-between ${['LIVENESS_INCONCLUSIVE', 'INCONCLUSIVE'].includes(faceVerification?.status || '') ? 'bg-[var(--warning)]/10 border-[var(--warning)]/30 text-[var(--warning)]' : 'bg-[var(--threat)]/10 border-[var(--threat)]/30 text-[var(--threat)]'}`}>
                         <span>
-                          {faceVerifyError || faceVerification?.metadata?.liveness?.reason || faceVerification?.metadata?.rejectionReason || 'Face verification rejected.'}
+                          {calibrationMissing ? 'The server needs validated liveness settings. A new selfie cannot resolve this. Request manual review.' : faceVerifyError || faceVerification?.metadata?.liveness?.reason || faceVerification?.metadata?.rejectionReason || 'Face verification rejected.'}
                         </span>
                         {faceVerifyError && (
                           <Button size="sm" variant="ghost" onClick={() => setFaceVerifyError(null)}>Dismiss</Button>
@@ -1812,7 +1819,7 @@ export const ScannerPage: React.FC = () => {
                               {selectedFile?.name || 'Document ID'}
                             </span>
                             <span className="text-[9px] text-[var(--safe)] font-mono mt-0.5">
-                              {faceVerification?.face_detected_in_doc ? '✓ Face Detected' : 'No Portrait'}
+                              {faceVerification?.face_detected_in_doc ? '✓ Face Detected' : faceVerification?.status === 'NO_FACE_DETECTED' ? 'No portrait' : 'Not checked'}
                             </span>
                           </div>
 
@@ -1842,7 +1849,7 @@ export const ScannerPage: React.FC = () => {
                               </button>
                             )}
                             <span className="mt-2 text-[10px] text-[var(--safe)] font-mono">
-                              {facePreview ? 'Live Capture Locked' : 'No Live Capture'}
+                              {facePreview ? 'Capture preview' : 'No Live Capture'}
                             </span>
                             {faceVerification?.metadata?.liveness && (
                               <span className="text-[9px] font-mono mt-0.5 text-[var(--text-3)]">
@@ -1915,13 +1922,13 @@ export const ScannerPage: React.FC = () => {
                               <span className="font-bold text-[var(--safe)]">
                                 {faceVerification?.metadata?.doc_quality?.sharpness
                                   ? `${faceVerification.metadata.doc_quality.sharpness.toFixed(0)} var`
-                                  : '✓ VERIFIED'}
+                                  : 'Not measured'}
                               </span>
                             </div>
                             <div className="p-1.5 rounded bg-[var(--surface)]">
-                              <span className="text-[var(--text-3)] block">LANDMARKS</span>
+                              <span className="text-[var(--text-3)] block">FACE FRAMES</span>
                               <span className="font-bold text-[var(--text-1)]">
-                                478 3D PTS
+                                {faceVerification?.metadata?.liveness?.sampled_face_frames ?? 'Not measured'}
                               </span>
                             </div>
                             <div className="p-1.5 rounded bg-[var(--surface)]">

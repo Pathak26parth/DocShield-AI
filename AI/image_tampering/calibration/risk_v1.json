@@ -1,13 +1,13 @@
 {
   "version": "risk_v1",
   "calibration_status": "uncalibrated_fallback",
-  "aggregation": "maximum_independent_block_score",
+  "aggregation": "corroborated_independent_block_score",
   "score_semantics": "uncalibrated_ordinal_index",
   "dataset_kind": "unavailable",
   "reason": "No real, source-grouped end-to-end genuine and tampered set is available to fit or validate risk calibration. These legacy point caps and level boundaries are retained only as a labeled fallback; they are not probabilities.",
   "fallback": {
     "component_caps": {
-      "tampering": 40,
+      "tampering": 100,
       "validation": 45,
       "biometric": 20,
       "ocr_quality": 10

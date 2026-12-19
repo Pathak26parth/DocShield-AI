@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LivenessChallengeService } from '../src/services/faceVerification/livenessChallenge.service.js';
+import { decodeChallengeVideo, LivenessChallengeService } from '../src/services/faceVerification/livenessChallenge.service.js';
 
 test('challenge is bound to owner, tenant, and document and can be consumed once', () => {
   const service = new LivenessChallengeService();
@@ -40,4 +40,17 @@ test('challenge nonce is single-use and video bytes cannot be replayed', () => {
   const video = Buffer.from('test video bytes');
   assert.equal(service.claimVideoSequence(video), true);
   assert.equal(service.claimVideoSequence(video), false);
+});
+
+test('codec-qualified browser captures hash the WebM bytes, not the shared MIME header', () => {
+  const service = new LivenessChallengeService();
+  const first = Buffer.from('1a45dfa301020304', 'hex');
+  const second = Buffer.from('1a45dfa301020305', 'hex');
+  const uri = bytes => 'data:video/webm;codecs=vp8;base64,' + bytes.toString('base64');
+  assert.deepEqual(decodeChallengeVideo(uri(first)), first);
+  assert.equal(service.claimVideoSequence(decodeChallengeVideo(uri(first))), true);
+  assert.equal(service.claimVideoSequence(decodeChallengeVideo(uri(second))), true);
+  assert.equal(service.claimVideoSequence(decodeChallengeVideo(first.toString('base64'))), false);
+  assert.equal(decodeChallengeVideo('data:video/webm;codecs=vp8;base64,broken').length, 0);
+  assert.equal(decodeChallengeVideo('data:image/jpeg;base64,AAAA').length, 0);
 });

@@ -8,7 +8,7 @@ import { AUDIT_ACTIONS, FACE_VERIFICATION_STATUSES } from '../../config/constant
 import { AppError } from '../../errors/AppError.js';
 import logger from '../../utils/logger.js';
 import { aiClient } from '../ai/aiClient.js';
-import { livenessChallengeService } from './livenessChallenge.service.js';
+import { decodeChallengeVideo, livenessChallengeService } from './livenessChallenge.service.js';
 import { env } from '../../config/env.js';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -203,7 +203,8 @@ export class FaceVerificationService {
     if (!doc) {
       throw AppError.notFound('Document not found in organization', 'DOCUMENT_NOT_FOUND');
     }
-    return livenessChallengeService.issue({ documentId: doc.id, organizationId, userId });
+    const readiness = await aiClient.livenessReadiness();
+    return { ...livenessChallengeService.issue({ documentId: doc.id, organizationId, userId }), readiness };
   }
 
   /**
@@ -261,8 +262,7 @@ export class FaceVerificationService {
         retake_hint: 'Request a new challenge and follow the instructions.',
       };
     } else if (options.livenessChallengeId && options.livenessNonce && options.livenessVideoBase64) {
-      const base64Video = options.livenessVideoBase64.replace(/^data:video\/[^;]+;base64,/, '');
-      const videoBuffer = Buffer.from(base64Video, 'base64');
+      const videoBuffer = decodeChallengeVideo(options.livenessVideoBase64);
 
       const challenge = livenessChallengeService.consume({
         challengeId: options.livenessChallengeId,
@@ -282,7 +282,7 @@ export class FaceVerificationService {
       } else if (videoBuffer.length === 0 || videoBuffer.length > MAX_LIVENESS_VIDEO_BYTES) {
         liveness = {
           status: 'LIVENESS_INCONCLUSIVE',
-          reason: 'The uploaded liveness sequence is empty or exceeds the allowed size.',
+          reason: 'The uploaded liveness sequence is invalid, empty or exceeds the allowed size.',
           reason_code: 'VIDEO_SIZE_INVALID',
           retake_hint: 'Record the short challenge again with the camera feed active.',
         };
@@ -303,11 +303,13 @@ export class FaceVerificationService {
             logger.warn(`[FaceVerification] FastAPI liveness unavailable; using configured subprocess fallback: ${apiError.message}`);
             livenessResponse = await this._runPythonLiveness(videoBuffer, challenge.actions, 10.0);
           }
-          const livenessResult = livenessResponse?.liveness;
+          const rawResult = livenessResponse?.liveness;
+          const { verified_face_crop_base64: crop, ...safeResult } = rawResult || {};
+          const livenessResult = rawResult ? safeResult : null;
           if (livenessResult?.status === 'PASS' && livenessResult.calibrated === true
-            && typeof livenessResult.verified_face_crop_base64 === 'string') {
+            && typeof crop === 'string') {
             try {
-              referenceBuffer = Buffer.from(livenessResult.verified_face_crop_base64, 'base64');
+              referenceBuffer = Buffer.from(crop, 'base64');
               if (referenceBuffer.length > 0) referenceFaceProvided = true;
             } catch {
               referenceBuffer = null;
@@ -526,37 +528,10 @@ export class FaceVerificationService {
               liveness,
             };
           } else {
-            // Mock test buffer fallback for unit tests when buffer is mock text
-            const isMockFile = fileBuffer && fileBuffer.toString('utf8', 0, 50).includes('Mock passport');
-            if (isMockFile) {
-              similarityScore = 0.94;
-              status = FACE_VERIFICATION_STATUSES.MATCH;
-              confidence = 0.96;
-              faceDetectedInDoc = true;
-              metadata = {
-                ...metadata,
-                similarity: similarityScore,
-                match: true,
-                confidence,
-                threshold: matchThreshold,
-                liveness,
-              };
-            } else {
-              // Real file without face detected
-              similarityScore = 0.0;
-              status = FACE_VERIFICATION_STATUSES.NO_FACE_DETECTED;
-              faceDetectedInDoc = false;
-              confidence = 0.90;
-              metadata = {
-                ...metadata,
-                similarity: 0.0,
-                match: false,
-                confidence: 0.90,
-                threshold: matchThreshold,
-                rejectionReason: 'No biometric face detected in the document portrait.',
-                liveness,
-              };
-            }
+            status = FACE_VERIFICATION_STATUSES.INCONCLUSIVE;
+            similarityScore = 0;
+            confidence = 0;
+            metadata = { ...metadata, match: false, rejectionReason: 'Face comparison was unavailable.', liveness };
           }
         } else {
           // A document portrait by itself is not a 1:1 face comparison.

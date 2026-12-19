@@ -21,10 +21,10 @@ const RISK_CALIBRATION = (() => {
     return {
       version: 'risk_v1',
       calibration_status: 'uncalibrated_fallback',
-      aggregation: 'maximum_independent_block_score',
+      aggregation: 'corroborated_independent_block_score',
       score_semantics: 'uncalibrated_ordinal_index',
       fallback: {
-        component_caps: { tampering: 40, validation: 45, biometric: 20, ocr_quality: 10 },
+        component_caps: { tampering: 100, validation: 45, biometric: 20, ocr_quality: 10 },
         risk_level_boundaries: { medium: 25, high: 50, critical: 75 },
         terminal_outcome_scores: { TAMPERED: 100, CONFIRMED_SEMANTIC: 100 },
         validation_points: {
@@ -117,7 +117,7 @@ export class RiskScoreService {
         breakdown.tamperingScore = Number(RISK_CALIBRATION.fallback.terminal_outcome_scores.TAMPERED);
       } else {
         const tampScore = parseFloat(tampering.overall_tampering_score || 0);
-        breakdown.tamperingScore = Math.round(tampScore * Number(caps.tampering));
+        breakdown.tamperingScore = Math.min(95, Math.round(tampScore * Number(caps.tampering)));
       }
 
       if (tamperingOutcome === 'INCONCLUSIVE') {
@@ -198,13 +198,17 @@ export class RiskScoreService {
     if (ocrNeedsReview) explanationItems.push(breakdown.qualityReview.reason);
 
     // Fallback risk is an ordinal index, not a calibrated probability. Taking
-    // the strongest independent block keeps correlated/duplicated findings
-    // from accumulating into a false high score. Calibrated probabilities can
-    // replace this strategy only when a labeled source-grouped corpus exists.
-    let finalScore = Math.max(
+    // the strongest independent block plus half of corroborating secondary
+    // blocks avoids summing duplicates within a module while letting multi-
+    // module failures raise overall risk.
+    const blockScores = [
       breakdown.tamperingScore,
       breakdown.validationScore,
       breakdown.biometricScore,
+    ].sort((a, b) => b - a);
+    let finalScore = Math.min(
+      100,
+      blockScores[0] + Math.round(0.5 * (blockScores[1] + blockScores[2])),
     );
 
     const hasConfirmedSemanticTampering = confirmedSemanticSignals.length > 0;
@@ -265,7 +269,7 @@ export class RiskScoreService {
       },
     ];
     breakdown.evidenceBlocks = evidenceBlocks;
-    breakdown.aggregation = 'maximum_independent_block_score';
+    breakdown.aggregation = RISK_CALIBRATION.aggregation || 'corroborated_independent_block_score';
     breakdown.scoreSemantics = 'uncalibrated_ordinal_index';
 
     // 5. Map to Risk Level

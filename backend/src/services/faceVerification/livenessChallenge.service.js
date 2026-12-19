@@ -85,3 +85,14 @@ export class LivenessChallengeService {
 }
 
 export const livenessChallengeService = new LivenessChallengeService();
+
+// MediaRecorder includes MIME parameters such as codecs=vp8 before the payload.
+// Buffer.from tolerates non-base64 characters and stops at "=", so decoding
+// the entire URL can produce the same short prefix for unrelated captures.
+export function decodeChallengeVideo(value) {
+  if (typeof value !== 'string') return Buffer.alloc(0);
+  const payload = value.replace(/^data:video\/webm(?:;[^,;]+)*;base64,/i, '');
+  if (payload.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return Buffer.alloc(0);
+  const bytes = Buffer.from(payload, 'base64');
+  return bytes.length > 4 && bytes.readUInt32BE(0) === 0x1a45dfa3 ? bytes : Buffer.alloc(0);
+}

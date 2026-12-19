@@ -604,6 +604,7 @@ export interface FaceVerification {
       reason_code?: string;
       retake_hint?: string;
       calibration_status?: string;
+      sampled_face_frames?: number;
       spoof_probability?: number;
       spoof_cues?: Record<string, number | null>;
       stages_completed?: string[];

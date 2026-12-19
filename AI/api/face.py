@@ -179,6 +179,12 @@ async def check_liveness(
                 pass
 
 
+@router.get("/liveness/readiness")
+def liveness_readiness():
+    from face.liveness import _load_liveness_calibration, liveness_calibrated
+    return {"calibrated": liveness_calibrated(_load_liveness_calibration())}
+
+
 @router.post(
     "/liveness/challenge",
     summary="Verify a server-issued liveness challenge sequence",

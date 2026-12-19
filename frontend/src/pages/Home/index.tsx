@@ -1,18 +1,15 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion, useInView } from 'framer-motion';
+import { ArrowRight, ArrowDown, Pause, Play, ScanText, Files, ClipboardList, FolderOpen } from 'lucide-react';
 import {
   Button,
   Badge,
-  Card,
   SectionHeader,
-  cn,
   CountUp,
   Reveal,
-  RevealTilt,
   CyberTextScramble,
   CyberHUDCard,
-  HolographicRadar,
 } from '../../components/ui';
 import { DocShieldLogo } from '../../components/common/DocShieldLogo';
 import { Interactive3DScanHero, HeroScanner } from '../../components/security';
@@ -33,8 +30,8 @@ const LiveTicker: React.FC = () => {
       </span>
       <span>
         <span className="text-[var(--text-1)] font-bold">
-          <CountUp value={31847921} />
-        </span> threats neutralized across enterprise estates
+          <CountUp value={4} />
+        </span> supported document types
       </span>
     </div>
   );
@@ -76,7 +73,7 @@ const Hero: React.FC = () => {
             </motion.h1>
 
             <motion.p {...fadeUp(0.14)} className="text-base sm:text-lg text-[var(--text-2)] leading-relaxed max-w-xl mb-8">
-              DocShield AI intercepts adversarial prompt injections, sensitive PII/PHI disclosures, credential leaks, and document fraud inside hardware-isolated confidential enclaves.
+              DocShield AI reads identity fields, checks for inconsistencies and highlights signs of tampering for officer review.
             </motion.p>
 
             <motion.div {...fadeUp(0.2)} className="flex flex-wrap items-center gap-3">
@@ -88,7 +85,7 @@ const Hero: React.FC = () => {
                     <polyline points="17 8 12 3 7 8" />
                     <line x1="12" y1="3" x2="12" y2="15" />
                   </svg>
-                  Scan a Document Free
+                  Scan a Document
                 </Button>
               </Link>
 
@@ -97,14 +94,14 @@ const Hero: React.FC = () => {
                   <svg className="w-4 h-4 text-[var(--accent)]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                     <polygon points="5 3 19 12 5 21 5 3" />
                   </svg>
-                  Explore 3D Enclave Demo
+                  Explore 3D Scan Demo
                 </Button>
               </a>
             </motion.div>
 
             {/* Compliance certifications strip with Holographic Radar Mini */}
             <motion.div {...fadeUp(0.28)} className="mt-10 flex flex-wrap items-center gap-4 text-xs text-[var(--text-3)] font-mono">
-              {['SOC 2 Type II Certified', 'HIPAA 18 PHI Safe Harbor', 'GDPR Article 9', 'FIPS 140-3 Hardware TEE'].map((cert) => (
+              {['Passport', 'Visa', 'National ID', 'Driving Licence'].map((cert) => (
                 <span key={cert} className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--surface-raised)]/60 border border-[var(--border)]">
                   <svg className="w-3.5 h-3.5 text-[var(--safe)]" fill="currentColor" viewBox="0 0 20 20">
                     <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
@@ -129,54 +126,54 @@ const Hero: React.FC = () => {
 const FEATURES = [
   {
     icon: '🛡️',
-    label: 'Adversarial Prompt Injection Defense',
-    description: 'Intercepts hidden LLM jailbreaks, recursive prompt escapes, and adversarial zero-width unicode before ingestion.',
-    badge: 'AI Security',
+    label: 'Identity fields',
+    description: 'Read names, dates and document numbers.',
+    badge: 'OCR',
     badgeVariant: 'ai' as const,
     glow: 'violet' as const,
     link: '/scanner',
   },
   {
     icon: '🔒',
-    label: 'Deterministic PII & PHI Redaction',
-    description: 'Detects 140+ international identifier formats and replaces sensitive cleartext with cryptographically secure tokens.',
-    badge: 'GDPR / HIPAA',
+    label: 'Tampering analysis',
+    description: 'Inspect image regions for possible edits.',
+    badge: 'Forensics',
     badgeVariant: 'info' as const,
     glow: 'teal' as const,
     link: '/forensics',
   },
   {
     icon: '🧬',
-    label: 'Steganographic Forensic Watermarking',
-    description: 'Embeds invisible forensic fingerprints into documents that survive OCR, print-scan cycles, and screenshot attacks.',
-    badge: 'Forensics',
+    label: 'Face comparison',
+    description: 'Compare a portrait with a live capture after liveness checks.',
+    badge: 'Face match',
     badgeVariant: 'accent' as const,
     glow: 'teal' as const,
-    link: '/forensics',
+    link: '/scanner',
   },
   {
     icon: '🔑',
-    label: 'Secret & Credential Interception',
-    description: 'Calculates Shannon entropy to identify hardcoded RSA private keys, AWS tokens, and database credentials.',
-    badge: 'Secrets',
+    label: 'Local watchlist',
+    description: 'Investigate potential matches against local entries.',
+    badge: 'Screening',
     badgeVariant: 'threat' as const,
     glow: 'red' as const,
     link: '/threats',
   },
   {
     icon: '⚖️',
-    label: 'Continuous Compliance Assurance',
-    description: 'Generates immutable Merkle-tree proofs mapped to SOC 2 Type II, HIPAA, and OWASP LLM Top 10 frameworks.',
-    badge: 'SOC 2 Ready',
+    label: 'Screening reports',
+    description: 'Review screening outcomes and export a summary.',
+    badge: 'Reports',
     badgeVariant: 'safe' as const,
     glow: 'amber' as const,
     link: '/reports',
   },
   {
     icon: '🏛️',
-    label: 'Zero-Trust Cryptographic Vault',
-    description: 'Stores sanitized documents in hardware-isolated enclave storage protected by role-bound ephemeral keys.',
-    badge: 'Zero-Trust',
+    label: 'Document Vault',
+    description: 'Reopen saved scans and download evidence for a document.',
+    badge: 'Evidence',
     badgeVariant: 'accent' as const,
     glow: 'teal' as const,
     link: '/vault',
@@ -191,14 +188,14 @@ const FeaturesSection: React.FC = () => (
         eyebrow="Intelligence Layer"
         title={
           <>
-            6 security engines,
+            Six screening tools,
             <br />
             <span className="text-[var(--text-2)] font-normal">
               one unified platform<span className="text-[var(--accent)]">.</span>
             </span>
           </>
         }
-        description="Every document upload passes through six specialized neural models running simultaneously in hardware-isolated TEE memory."
+        description="Follow a document from its first scan to the evidence saved for review."
       />
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -219,7 +216,7 @@ const FeaturesSection: React.FC = () => (
               </div>
 
               <div className="mt-5 pt-3 border-t border-[var(--border)] flex items-center justify-between text-[11px] font-mono text-[var(--accent)] font-semibold">
-                <span>Launch Engine</span>
+                <span>Explore tool</span>
                 <span className="transform transition-transform duration-200 group-hover:translate-x-1">→</span>
               </div>
             </CyberHUDCard>
@@ -230,364 +227,129 @@ const FeaturesSection: React.FC = () => (
   </section>
 );
 
-/* ---- Interactive 3D Document Arrival & Laser Scanning Laboratory Section ---- */
-const InteractiveSandboxSection: React.FC = () => {
-  return (
-    <section id="interactive-sandbox" className="py-24 relative overflow-hidden bg-transparent">
-      {/* Subtle background glow */}
-      <div
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background: 'radial-gradient(circle at 50% 50%, rgba(45,212,191,0.07) 0%, transparent 70%)',
-        }}
-      />
-
-      <Reveal className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
-        <SectionHeader
-          eyebrow="Interactive 3D Enclave Laboratory"
-          title={
-            <>
-              Real-time 3D file arrival,
-              <br />
-              <span className="accent-text">extraction &amp; neural laser scan.</span>
-            </>
-          }
-          description="Test live sandboxed document threats. Watch encrypted capsules arrive via mTLS, extract AST payloads in hardware memory, detect prompt injections with 3D laser sweeps, and lock Merkle proofs."
-        />
-
-        <div className="grid lg:grid-cols-12 gap-8 items-start">
-          {/* Main 3D Simulator Console */}
-          <div className="lg:col-span-8">
-            <Interactive3DScanHero />
-          </div>
-
-          {/* Side Explanatory Guidance Cards with Radar */}
-          <div className="lg:col-span-4 space-y-3">
-            {/* Live Holographic Threat Radar Widget */}
-            <CyberHUDCard glowColor="teal" showTelemetry={false} className="p-4 flex items-center gap-4 bg-[var(--surface)]/90">
-              <HolographicRadar size={92} />
-              <div>
-                <div className="flex items-center gap-1.5 mb-1">
-                  <span className="w-2 h-2 rounded-full bg-[var(--safe)] animate-pulse" />
-                  <span className="text-[11px] font-mono font-bold text-[var(--accent)]">LIVE THREAT RADAR</span>
-                </div>
-                <p className="text-[10px] text-[var(--text-3)] font-mono leading-relaxed">
-                  Real-time neural sweep monitoring active memory allocations.
-                </p>
-              </div>
-            </CyberHUDCard>
-
-            {[
-              {
-                step: '01',
-                title: 'Encrypted Ingest & Capsule Arrival',
-                desc: 'Files arrive over mTLS and are loaded exclusively into Intel SGX / AWS Nitro hardware-isolated RAM.',
-                badge: 'mTLS Tunnel',
-                badgeVariant: 'accent' as const,
-              },
-              {
-                step: '02',
-                title: 'AST Decompile & Sheet Extraction',
-                desc: 'Volatile memory unrolls the file container, extracting OCR glyphs, embedded fonts, and bytecode streams.',
-                badge: 'AST Parser',
-                badgeVariant: 'ai' as const,
-              },
-              {
-                step: '03',
-                title: '6-Engine Neural Laser Sweep',
-                desc: 'High-speed laser sweeps identify prompt injections, PII entities, and hardcoded secrets with 3D beacons.',
-                badge: 'AI Sweep',
-                badgeVariant: 'threat' as const,
-              },
-              {
-                step: '04',
-                title: 'Deterministic Redaction & Merkle Seal',
-                desc: 'Threat payloads are masked with irreversible tokens, locked in a zero-trust ring, and Merkle stamped.',
-                badge: 'FIPS Proof',
-                badgeVariant: 'safe' as const,
-              },
-            ].map((item) => (
-              <CyberHUDCard key={item.step} glowColor="teal" className="p-4 transition-all">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-bold text-[var(--accent)] bg-[var(--accent-muted)] px-1.5 py-0.5 rounded">
-                      {item.step}
-                    </span>
-                    <h4 className="text-xs font-bold text-[var(--text-1)]">{item.title}</h4>
-                  </div>
-                  <Badge variant={item.badgeVariant} size="sm">
-                    {item.badge}
-                  </Badge>
-                </div>
-                <p className="text-[11px] text-[var(--text-2)] leading-relaxed">{item.desc}</p>
-              </CyberHUDCard>
-            ))}
-
-            <Link to="/scanner" className="block pt-2">
-              <Button variant="primary" size="md" className="w-full">
-                Launch Full Document Scanner →
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </Reveal>
-    </section>
-  );
-};
-
-/* ---- Interactive 5-Stage Workflow Pipeline Walkthrough ---- */
-const WORKFLOW = [
-  { num: '01', label: 'Ingest & Enclave Allocation', desc: 'Received over mTLS and loaded into volatile hardware-isolated TEE RAM (Intel SGX / AWS Nitro).' },
-  { num: '02', label: 'Deep Parse & Decompilation', desc: 'Full AST breakdown decoding embedded metadata, OCR text, binary streams, macros, and fonts.' },
-  { num: '03', label: '6-Engine Neural Scan', desc: 'Parallel AI models detect prompt injections, PII disclosures, credentials, and forged signatures.' },
-  { num: '04', label: 'Dossier & Risk Scoring', desc: 'Generates structured findings with exact page locations, confidence levels, and remediation steps.' },
-  { num: '05', label: 'Sanitize & Vault Seal', desc: 'Applies deterministic token redaction, embeds steganographic watermarks, and writes Merkle proof.' },
-];
-
-const WorkflowSection: React.FC = () => {
-  const [activeStep, setActiveStep] = useState(0);
-
-  return (
-    <section className="py-20">
-      <Reveal className="max-w-7xl mx-auto px-4 sm:px-6">
-        <SectionHeader
-          eyebrow="Security Pipeline"
-          title="From upload to protected in milliseconds."
-          description="Click any stage below to inspect the automated zero-trust pipeline executed on every incoming document."
-        />
-
-        <div className="grid lg:grid-cols-12 gap-8 items-center">
-          {/* Pipeline Step Selector */}
-          <div className="lg:col-span-6 space-y-3">
-            {WORKFLOW.map((step, i) => {
-              const isSelected = activeStep === i;
-              return (
-                <motion.div
-                  key={step.num}
-                  whileHover={{ x: 4 }}
-                  onClick={() => setActiveStep(i)}
-                  className={cn(
-                    'p-4 rounded-xl border cursor-pointer transition-all duration-200 flex items-start gap-4',
-                    isSelected
-                      ? 'border-[var(--border-accent)] bg-[var(--surface)] shadow-[0_0_25px_rgba(45,212,191,0.2)]'
-                      : 'border-[var(--border)] bg-[var(--surface-alt)] opacity-70 hover:opacity-100'
-                  )}
-                >
-                  <div
-                    className={cn(
-                      'w-8 h-8 rounded-lg font-mono text-xs font-bold flex items-center justify-center flex-shrink-0 transition-colors',
-                      isSelected
-                        ? 'bg-[var(--accent)] text-[#0D1117]'
-                        : 'bg-[var(--surface-raised)] text-[var(--text-3)]'
-                    )}
-                  >
-                    {step.num}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-[var(--text-1)] mb-0.5">{step.label}</h3>
-                    <p className="text-xs text-[var(--text-2)] leading-relaxed">{step.desc}</p>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
-
-          {/* Active Stage Interactive Telemetry Card */}
-          <div className="lg:col-span-6">
-            <CyberHUDCard glowColor="teal" className="p-6">
-              <div className="flex items-center justify-between mb-4 border-b border-[var(--border)] pb-3">
-                <span className="text-xs font-mono font-bold uppercase text-[var(--accent)]">
-                  Pipeline Telemetry · Stage {WORKFLOW[activeStep].num}
-                </span>
-                <Badge variant="safe" size="sm">TEE Active</Badge>
-              </div>
-
-              <div className="space-y-3 font-mono text-xs mb-5">
-                <div className="p-3 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)]">
-                  <span className="text-[10px] text-[var(--text-3)] block uppercase mb-1">Execution Enclave</span>
-                  <span className="text-[var(--text-1)] font-semibold">{WORKFLOW[activeStep].label}</span>
-                </div>
-
-                <div className="p-3 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)]">
-                  <span className="text-[10px] text-[var(--text-3)] block uppercase mb-1">Security Guarantee</span>
-                  <p className="text-[var(--text-2)] font-sans text-xs leading-relaxed">
-                    {WORKFLOW[activeStep].desc}
-                  </p>
-                </div>
-              </div>
-
-              <Link to="/scanner">
-                <Button variant="primary" size="sm" className="w-full">
-                  Test Live Pipeline in Scanner →
-                </Button>
-              </Link>
-            </CyberHUDCard>
-          </div>
-        </div>
-      </Reveal>
-    </section>
-  );
-};
-
 const StatsBar: React.FC = () => (
   <div className="py-10 border-y border-[var(--border)] bg-[var(--surface)]/40 backdrop-blur-md">
     <Reveal className="max-w-7xl mx-auto px-4 sm:px-6">
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-8">
         <div className="text-center">
-          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1"><CountUp value={31.8} decimals={1} suffix="M+" /></div>
-          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Threats Blocked</div>
+          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1">OCR</div>
+          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Field extraction</div>
         </div>
         <div className="text-center">
-          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1"><CountUp value={140} suffix="+" /></div>
-          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">PII Entities</div>
+          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1">MRZ</div>
+          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Data checks</div>
         </div>
         <div className="text-center">
-          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1"><CountUp value={2.2} decimals={1} prefix="&lt;" suffix="ms" /></div>
-          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Inference Speed</div>
+          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1">Image</div>
+          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Tamper analysis</div>
         </div>
         <div className="text-center">
-          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1"><CountUp value={99.97} decimals={2} suffix="%" /></div>
-          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Detection Accuracy</div>
+          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1">Face</div>
+          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Live comparison</div>
         </div>
         <div className="text-center">
-          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1">SOC 2</div>
-          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Type II Certified</div>
+          <div className="text-2xl sm:text-3xl font-bold text-[var(--accent)] font-mono mb-1">PDF</div>
+          <div className="text-xs text-[var(--text-3)] uppercase tracking-wider font-mono">Scan evidence</div>
         </div>
       </div>
     </Reveal>
   </div>
 );
 
-/* ---- CTA Section ---- */
-const CTASection: React.FC = () => (
-  <section className="py-24">
-    <Reveal className="max-w-6xl mx-auto px-4 sm:px-6">
-      <CyberHUDCard glowColor="teal" className="p-10 sm:p-14 text-center">
-        <div
-          className="absolute inset-0 pointer-events-none"
-          style={{ background: 'radial-gradient(ellipse 60% 40% at 50% 0%, rgba(0,184,169,0.14), transparent)' }}
-        />
-        <div className="relative z-10">
-          <Badge variant="accent" size="md" className="mb-5">
-            Zero-Trust Sandbox Ready
-          </Badge>
-          <h2 className="text-3xl sm:text-4xl font-bold text-[var(--text-1)] mb-4 tracking-tight">
-            Protect your documents with<br />
-            <span className="accent-text">
-              <CyberTextScramble text="verifiable AI security intelligence." />
-            </span>
-          </h2>
-          <p className="text-sm text-[var(--text-2)] max-w-md mx-auto mb-8 leading-relaxed">
-            Upload your first document to decompile, scan, and sanitize in under 2 seconds. No credit card required.
-          </p>
-          <div className="flex flex-wrap gap-3 justify-center">
-            <Link to="/scanner">
-              <Button size="lg" variant="primary">
-                Scan Document Free
-              </Button>
-            </Link>
-            <Link to="/enterprise">
-              <Button size="lg" variant="secondary">
-                Explore Enterprise Architecture
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </CyberHUDCard>
-    </Reveal>
-  </section>
-);
+const steps = [
+  {icon:ScanText, label:'Read', title:'Read the printed date', body:'Optical character recognition (OCR) reads the birth date on the page. A clear reading is only the first piece of evidence.'},
+  {icon:Files, label:'Compare', title:'One year apart', body:'The machine-readable zone encodes 1999. The printed field says 1998. An OCR error or an altered field could explain the difference.'},
+  {icon:ClipboardList, label:'Review', title:'Check the original', body:'Inspect both dates on the original document. If glare or blur hides a digit, request a clearer capture before making a decision.'},
+];
 
-/* ---- Footer ---- */
-const Footer: React.FC = () => (
-  <footer className="border-t border-[var(--border)] py-12 bg-[var(--surface)]/30 backdrop-blur-md">
-    <div className="max-w-7xl mx-auto px-4 sm:px-6">
-      <div className="grid sm:grid-cols-4 gap-8 mb-8">
-        <div>
-          <div className="flex items-center gap-2 mb-3">
-            <DocShieldLogo size={26} animated glow />
-            <span className="text-sm font-bold text-[var(--text-1)] tracking-tight">DocShield AI</span>
-          </div>
-          <p className="text-xs text-[var(--text-3)] leading-relaxed">
-            The Living Security Intelligence Platform for enterprise document threat detection and privacy engineering.
-          </p>
+function Walkthrough() {
+  const [step, select] = useState(0);
+  const reduced = useReducedMotion();
+  const panel = React.useRef<HTMLElement>(null);
+  const visible = useInView(panel, {amount: 0.25});
+  const [playing, setPlaying] = useState(!reduced);
+  React.useEffect(() => {
+    if (!visible || !playing) return;
+    const timer = window.setTimeout(() => select((step + 1) % steps.length), 3600);
+    return () => window.clearTimeout(timer);
+  }, [step, visible, playing]);
+  const duration = reduced ? 0 : 0.45;
+  return <section ref={panel} id="workflow" className="scroll-mt-24 border-y border-[var(--border)] bg-[var(--surface)]">
+    <div className="max-w-7xl mx-auto px-5 lg:px-8 py-16 lg:py-24 grid items-center lg:grid-cols-2 gap-10 lg:gap-20">
+      <div>
+        <p className="font-mono text-xs tracking-widest font-bold text-teal-600">SAMPLE CASE / PASSPORT</p>
+        <h2 className="text-3xl sm:text-4xl tracking-tight font-bold mt-4">Can you spot the mismatch?</h2>
+        <div className="flex my-7 border-b border-[var(--border)]">
+          {steps.map(({label,icon:Icon}, i)=><button key={label} aria-pressed={step===i} onClick={()=>select(i)}
+            className="relative flex-1 flex items-center justify-center gap-2 py-4 text-sm font-semibold hover:text-teal-600">
+            <Icon size={16}/>{label}
+            {step===i && <motion.span layoutId="case-step" transition={{duration}} className="absolute bottom-0 inset-x-0 h-0.5 bg-teal-500"/>}
+          </button>)}
         </div>
-
-        {[
-          {
-            title: 'Platform',
-            links: [
-              { name: 'Document Scanner', to: '/scanner' },
-              { name: 'Neural Intelligence', to: '/intelligence' },
-              { name: 'Forensics Lab', to: '/forensics' },
-              { name: 'Threat Network', to: '/threats' },
-            ],
-          },
-          {
-            title: 'Trust & Governance',
-            links: [
-              { name: 'Threat Network', to: '/threats' },
-              { name: 'Encrypted Vault', to: '/vault' },
-              { name: 'Intelligence Reports', to: '/reports' },
-              { name: 'Enterprise VPC', to: '/enterprise' },
-            ],
-          },
-          {
-            title: 'Standards',
-            links: [
-              { name: 'SOC 2 Type II', to: '/reports' },
-              { name: 'HIPAA Safe Harbor', to: '/reports' },
-              { name: 'GDPR Article 9', to: '/reports' },
-              { name: 'FIPS 140-3 HSM', to: '/enterprise' },
-            ],
-          },
-        ].map((col) => (
-          <div key={col.title}>
-            <div className="text-xs font-bold text-[var(--text-1)] uppercase tracking-wider mb-3 font-mono">
-              {col.title}
-            </div>
-            <ul className="space-y-2">
-              {col.links.map((link) => (
-                <li key={link.name}>
-                  <Link to={link.to} className="text-xs text-[var(--text-3)] hover:text-[var(--accent)] transition-colors">
-                    {link.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        <motion.div aria-live={playing ? "off" : "polite"} key={step} initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} transition={{duration}} className="min-h-36">
+          <h3 className="font-bold text-xl">{steps[step].title}</h3>
+          <p className="mt-2 leading-7 text-[var(--text-2)]">{steps[step].body}</p>
+        </motion.div>
+        <button className="inline-flex items-center gap-2 font-semibold text-sm py-3" onClick={()=>select((step+1)%steps.length)}>
+          {['Reveal the encoded date','See the next action','Restart example'][step]} <ArrowRight size={17} className="text-teal-500"/>
+        </button>
+        <button className="ml-4 inline-flex items-center gap-2 text-sm p-2" onClick={()=>setPlaying(!playing)}>
+          {playing ? <Pause size={15}/> : <Play size={15}/>} {playing ? 'Pause' : 'Play'}
+        </button>
       </div>
-
-      <div className="pt-6 border-t border-[var(--border)] flex flex-wrap gap-4 items-center justify-between">
-        <div className="text-xs text-[var(--text-3)] font-mono">
-          © 2026 DocShield AI, Inc. · Digital Security Operations Center
-        </div>
-        <div className="flex gap-4 text-[10px] text-[var(--text-3)] font-mono">
-          {['SOC2', 'HIPAA', 'GDPR', 'FIPS', 'ISO27001'].map((c) => (
-            <span key={c} className="flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--safe)]" />
-              {c}
-            </span>
-          ))}
+      <div className="relative overflow-hidden rounded-3xl bg-[#091b30] text-white p-6 sm:p-10 font-mono shadow-xl">
+        <div className="absolute inset-0 opacity-20" style={{backgroundImage:'radial-gradient(#6bd8cd 1px,transparent 1px)',backgroundSize:'18px 18px'}}/>
+        <div className="relative">
+          <div className="flex justify-between text-xs tracking-wider text-teal-300 mb-6"><span>DATE OF BIRTH</span><span>0{step+1} / 03</span></div>
+          {['Printed field','Machine-readable zone'].map((label,i)=><div key={label} className="relative overflow-hidden rounded-xl border border-white/15 bg-[#102840] p-5 mb-3">
+            <div className="text-xs text-slate-300">{label}</div>
+            <div className="text-2xl sm:text-4xl mt-3 tracking-widest">{i===1 && !step ? <span aria-label="Hidden">••••</span> : <>19<span className={step?'bg-amber-300/15 text-amber-300 rounded px-1':''}>{i?'99':'98'}</span></>}</div>
+            {i===Math.min(step,1) && step!==2 && !reduced && <motion.div key={step} initial={{top:0}} animate={{top:'100%'}} transition={{duration:0.9}} className="absolute inset-x-0 h-px bg-teal-300 shadow-[0_0_12px_3px_#2dd4bf]"/>}
+          </div>)}
+          <div className={'mt-6 flex items-center gap-3 text-sm '+(step?'text-amber-300':'text-teal-300')}><span className="w-2 h-2 rounded-full bg-current"/>{['Printed year extracted','Birth years differ','Manual review required'][step]}</div>
         </div>
       </div>
     </div>
-  </footer>
-);
+  </section>;
+}
 
 export const HomePage: React.FC = () => {
-  return (
-    <div className="relative min-h-screen">
-      <Hero />
-      <StatsBar />
-      <FeaturesSection />
-      <InteractiveSandboxSection />
-      <WorkflowSection />
-      <CTASection />
-      <Footer />
+  const reduced = useReducedMotion();
+  return <div className="relative min-h-screen text-[var(--text-1)]">
+    <Hero />
+    <StatsBar />
+    <FeaturesSection />
+    <section className="max-w-7xl mx-auto px-5 lg:px-8 py-16 lg:py-24 grid lg:grid-cols-[.85fr_1.15fr] items-center gap-12">
+      <div>
+        <p className="text-xs font-bold font-mono tracking-widest text-teal-600">DOCSHIELD AI / IDENTITY SCREENING</p>
+        <h1 className="mt-6 text-5xl sm:text-6xl xl:text-7xl leading-[1.06] tracking-[-.055em] font-bold">Four documents.<br/><span className="text-teal-600">One scanner.</span></h1>
+        <p className="mt-6 text-lg leading-relaxed text-[var(--text-2)] max-w-lg">Screen passports, visas, national IDs and driving licences. Read identity fields, inspect signs of editing and compare the portrait with a live capture.</p>
+        <div className="flex flex-wrap items-center gap-6 mt-8 text-sm font-semibold">
+          <Link to="/scanner" className="flex gap-3 items-center bg-teal-400 hover:bg-teal-300 text-slate-950 rounded-xl px-6 py-4">Start a scan <ArrowRight size={18}/></Link>
+          <a href="#workflow" className="flex items-center gap-2">Try a sample case <ArrowDown size={16}/></a>
+        </div>
+      </div>
+      <Interactive3DScanHero/>
+    </section>
+    <Walkthrough/>
+    <div className="max-w-7xl mx-auto px-5 lg:px-8 py-14">
+      <section className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-r from-[#08192c] to-[#074c52] text-white p-8 sm:p-12 flex flex-wrap justify-between items-center gap-8">
+        <svg aria-hidden="true" viewBox="0 0 600 300" className="absolute -z-10 h-full right-0 opacity-30">
+          {Array.from({length:16},(_,i)=><motion.ellipse key={i} cx="300" cy="150" rx={80+i*18} ry={40+i*8} fill="none" stroke="#52edde" animate={{rotate:reduced?i*5:[i*5,i*5+180]}} transition={{duration:24,repeat:Infinity,ease:'linear'}}/>)}
+        </svg>
+        <div><h2 className="text-3xl font-bold tracking-tight">Ready for your own scan?</h2>
+        <p className="mt-2 text-slate-200">Upload a document or revisit saved evidence.</p></div>
+        <div className="flex flex-wrap gap-3 font-semibold text-sm">
+          <Link className="bg-teal-400 text-slate-950 hover:bg-teal-300 px-5 py-3 rounded-xl" to="/scanner">Open Scanner</Link>
+          <Link className="inline-flex gap-2 items-center bg-slate-950/40 border border-white/40 px-5 py-3 rounded-xl hover:bg-slate-900" to="/vault"><FolderOpen size={16}/>Open Vault</Link>
+        </div>
+      </section>
+      <footer className="mt-12 flex flex-wrap items-center justify-between gap-5 text-sm">
+        <DocShieldLogo size={36} animated={!reduced} showText/>
+        <a href="#interactive-sandbox">Explore sample documents ↑</a>
+      </footer>
     </div>
-  );
+  </div>;
 };
 
 export default HomePage;

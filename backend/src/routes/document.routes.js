@@ -48,35 +48,30 @@ router.get(
   docController.listDocuments
 );
 
+// Apply the same owner boundary to every document operation, including previews.
+router.use('/:id', requireAuth, resolveOrganization, docController.requireOwner);
+
 // Get single document metadata
 router.get(
   '/:id',
-  requireAuth,
-  resolveOrganization,
   docController.getDocumentById
 );
 
 // Download document artifact stream
 router.get(
   '/:id/download',
-  requireAuth,
-  resolveOrganization,
   docController.downloadDocument
 );
 
 // Preview document inline stream
 router.get(
   '/:id/preview',
-  requireAuth,
-  resolveOrganization,
   docController.previewDocument
 );
 
 // Update document metadata
 router.patch(
   '/:id',
-  requireAuth,
-  resolveOrganization,
   validate(updateDocumentSchema),
   docController.updateMetadata
 );
@@ -84,16 +79,12 @@ router.patch(
 // Soft delete / archive document
 router.delete(
   '/:id',
-  requireAuth,
-  resolveOrganization,
   docController.deleteDocument
 );
 
 // Upload new version for existing document
 router.post(
   '/:id/versions',
-  requireAuth,
-  resolveOrganization,
   uploadLimiter,
   upload.single('file'),
   docController.uploadNewVersion
@@ -102,24 +93,18 @@ router.post(
 // List version history
 router.get(
   '/:id/versions',
-  requireAuth,
-  resolveOrganization,
   docController.listVersions
 );
 
 // Download specific historical version
 router.get(
   '/:id/versions/:versionNumber/download',
-  requireAuth,
-  resolveOrganization,
   docController.downloadVersion
 );
 
 // Phase 5: Trigger Document Processing Pipeline
 router.post(
   '/:id/process',
-  requireAuth,
-  resolveOrganization,
   validate(triggerProcessingSchema),
   processingController.triggerProcessing
 );
@@ -127,24 +112,18 @@ router.post(
 // Phase 5: Get Document Processing Status
 router.get(
   '/:id/processing-status',
-  requireAuth,
-  resolveOrganization,
   processingController.getProcessingStatus
 );
 
 // Phase 5: Get Extracted Text & Structured OCR Data
 router.get(
   '/:id/extraction',
-  requireAuth,
-  resolveOrganization,
   processingController.getExtraction
 );
 
 // Phase 6: Run AI Document Intelligence Analysis
 router.post(
   '/:id/analysis/run',
-  requireAuth,
-  resolveOrganization,
   validate(runAnalysisSchema),
   analysisController.runAnalysis
 );
@@ -152,32 +131,24 @@ router.post(
 // Phase 6: Get Latest AI Document Intelligence Analysis
 router.get(
   '/:id/analysis',
-  requireAuth,
-  resolveOrganization,
   analysisController.getLatestAnalysis
 );
 
 // Phase 6: Get AI Security Findings
 router.get(
   '/:id/findings',
-  requireAuth,
-  resolveOrganization,
   analysisController.getFindings
 );
 
 // Phase 6: Get AI Risk Indicators
 router.get(
   '/:id/risk-indicators',
-  requireAuth,
-  resolveOrganization,
   analysisController.getRiskIndicators
 );
 
 // Phase 7: Run Tampering Forensics Analysis
 router.post(
   '/:id/tampering/analyze',
-  requireAuth,
-  resolveOrganization,
   validate(runTamperingSchema),
   tamperingController.runTamperingAnalysis
 );
@@ -185,23 +156,17 @@ router.post(
 // Phase 7: Get Tampering Forensics Analysis
 router.get(
   '/:id/tampering',
-  requireAuth,
-  resolveOrganization,
   tamperingController.getTamperingAnalysis
 );
 
 // Phase 7: Run Face Verification
 router.post(
   '/:id/face-verification/liveness-challenge',
-  requireAuth,
-  resolveOrganization,
   faceVerificationController.createLivenessChallenge,
 );
 
 router.post(
   '/:id/face-verification',
-  requireAuth,
-  resolveOrganization,
   validate(faceVerificationSchema),
   faceVerificationController.runFaceVerification
 );
@@ -209,16 +174,12 @@ router.post(
 // Phase 7: Get Face Verification
 router.get(
   '/:id/face-verification',
-  requireAuth,
-  resolveOrganization,
   faceVerificationController.getFaceVerification
 );
 
 // Phase 8: Calculate Risk Score
 router.post(
   '/:id/risk/calculate',
-  requireAuth,
-  resolveOrganization,
   validate(calculateRiskSchema),
   riskController.calculateRisk
 );
@@ -226,16 +187,12 @@ router.post(
 // Phase 8: Get Risk Score
 router.get(
   '/:id/risk',
-  requireAuth,
-  resolveOrganization,
   riskController.getRiskScore
 );
 
 // Phase 8: Run Unified Document Screening Intelligence
 router.post(
   '/:id/screening/run',
-  requireAuth,
-  resolveOrganization,
   validate(runScreeningSchema),
   screeningController.runScreening
 );
@@ -243,16 +200,12 @@ router.post(
 // Phase 8: Get Unified Document Screening Intelligence
 router.get(
   '/:id/screening',
-  requireAuth,
-  resolveOrganization,
   screeningController.getScreening
 );
 
 // Sequential Verification Pipeline Route
 router.post(
   '/:id/verify-pipeline',
-  requireAuth,
-  resolveOrganization,
   verificationController.runVerificationPipeline
 );
 

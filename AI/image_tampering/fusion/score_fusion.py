@@ -139,18 +139,33 @@ def compute_overall_score(
     elif strong_attack_hit or cm_score >= SAFETY_COPY_MOVE_SIGNAL_THRESHOLD or ela_score >= SAFETY_ATTACK_SIGNAL_THRESHOLD:
         score = max(score, medium_floor)
 
-    # Keep the explicitly configured high-confidence stamp rule and require
-    # both ELA and noise evidence before assigning a HIGH floor.
+    # Keep the explicitly configured high-confidence stamp rule, ELA+noise
+    # corroboration, ELA+stamp overlap, and localized attack region scores.
     if stamp_score >= SAFETY_STAMP_SIGNAL_THRESHOLD:
-        score = max(score, STAMP_SINGLE_SIGNAL_ESCALATION_SCORE)
+        score = max(score, float(max(STAMP_SINGLE_SIGNAL_ESCALATION_SCORE, stamp_score)))
     if ela_score >= SAFETY_ELA_NOISE_SIGNAL_THRESHOLD and noise_score >= SAFETY_ELA_NOISE_SIGNAL_THRESHOLD:
         score = max(score, SAFETY_ELA_NOISE_SCORE_FLOOR)
+    if ela_score >= 60 and stamp_score >= 45:
+        score = max(score, min(85.0, 68.0 + 0.35 * (ela_score - 60)))
     if metadata_score >= 50:
         score = max(score, min(55.0, 50.0 + 0.10 * (metadata_score - 50)))
     if len(strong_regions) > 0:
         score = max(score, 75.0 + 10.0 * min(len(strong_regions), 2))
     if len(mod_regions) >= 2 and (ela_score >= 40 and noise_score >= 40):
         score = max(score, 65.0 + 0.20 * max(ela_score, noise_score))
+    for region in mod_regions:
+        sig_scores = getattr(region, "signal_scores", None) or {}
+        max_mod_sig = max(sig_scores.values(), default=0)
+        if max_mod_sig >= 70:
+            score = max(score, min(85.0, 65.0 + 0.25 * (max_mod_sig - 70)))
+    localized_attack_scores = [
+        float(sig_score)
+        for region in (fused_regions or [])
+        for sig_name, sig_score in (getattr(region, "signal_scores", None) or {}).items()
+        if sig_name.lower() in {"copy_move", "splicing", "text_tampering", "photo_replacement"}
+    ]
+    if localized_attack_scores and max(localized_attack_scores) >= 60:
+        score = max(score, min(85.0, max(localized_attack_scores)))
 
     if score == 0.0:
         # Include every available detector. The maximum-aware floor prevents a
