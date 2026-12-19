@@ -1,22 +1,22 @@
 # Module 4 · Local biometric verification
 
-## What failed
+## Guided liveness
 
-The AI process could load the weights, but the supplied `AI/face/calibration/liveness_v1.json` explicitly says uncalibrated, has no dataset and has empty thresholds. The manifest has no usable labeled sessions. The old browser stopped at readiness. The subsequent local preview path sent no server challenge video, so a selfie could never produce a comparison. The backend required a calibrated liveness pass and a verified frame. The old pipeline could also finish screening before camera capture. A zero risk index and an outstanding identity check can coexist. Restarting the camera cannot fix missing calibration.
+The scanner starts checking camera frames automatically after consent. The server allows up to 150 seconds for four actions. A green oval means the current prompt is being followed. A red oval means the camera needs a clearer view or the requested movement is incomplete. The server separately checks continuity and presentation attack evidence before comparing one face with the document.
 
-## Why one turn could abort v2
+## Handling motion blur
 
-A frame at sharpness 19.8 after 17 clear samples ended the entire session before the motion and PAD results were aggregated. The preview used a different resolution than the recording. In v3 the camera preflight requires two clear samples at capture resolution. Each of the three prompts now lasts two seconds. Recording targets 3.5 Mbps to reduce compression blur.
+In v2, one frame at sharpness 19.8 after 17 clear samples ended the entire session. The guided engine excludes isolated blur from comparisons, interrupts the current hold and asks the presenter to move slowly.
 
-The sharpness requirement stays at 20. A blurry sample cannot contribute to a hold, an embedding or passive evidence. It must still have one face with a valid pose and unobstructed landmarks. At least 30 clear samples overall, eight per prompt, 75% usable coverage per prompt and no gap longer than 450 ms between clear samples are required. Abrupt pose jumps, sustained blur, ambiguous faces and lost continuity still block comparison. The matcher averages up to eight frontal Buffalo S vectors selected by sharpness and pose independently of the claimed identity. No v2 profile can authorize v3 decisions.
+The sharpness cutoff stays at 20. Long gaps, abrupt changes in pose, lost continuity and ambiguous faces reset progress. At least 30 clear samples are required. The matcher selects up to eight frontal Buffalo S vectors using sharpness and pose independently of the claimed identity.
 
 ## Running the demo
 
 1. Open [Scanner](http://localhost:5173/scanner) in Chrome or Brave, sign in and refresh to load the updated app. Stop any screen sharing before displaying personal records. Use a consented demo document. Existing document storage settings still apply, including any configured cloud storage.
 2. Upload a clear, front-facing document with one visible portrait. Choose the correct category. Resolve any earlier document findings first. After Modules 1–3 pass, select **Open Live Camera**.
 3. Read the consent screen. Choose **Request manual review** to continue without a camera or **I consent · Open camera** to enable preflight and preview. Grant browser permission. The server checks the stored document version, then evaluates sampled previews. Center one face with even light and keep the eyes and mouth visible.
-4. Choose **Record and verify**. Start facing forward. Turn about 15–20 degrees in the indicated direction and briefly hold, then follow the opposite prompt. Keep the camera stationary. There are three timed prompts in six seconds. Progress measures recording time. Server inference determines completion.
-5. Read the reason, quality, passive signal, motion, continuity and frame count in Module 4. A valid research run can show a **provisional cosine**. Human review remains mandatory. An unsuccessful check gives a reason without a fabricated similarity. Retry verification on the same document, or retry screening alone if saving the verdict failed.
+4. Look straight ahead, blink slowly with both eyes, then follow the left and right turn prompts in the order shown. Hold each position until the guide advances. The check ends automatically once the required evidence is available.
+5. Review the result in Module 4. On timeout the camera stops and the scanner displays **Liveness not verified**. Each completed prompt contributes 25 points to the task score, using the best sequence in this session. A score of 50/100 means two prompts were completed. Face similarity is absent on timeout. Retry on the same document or request manual review.
 6. Check the same version in Vault and the outcome in Reports. An old manual record remains historical. It cannot be rescored without a new capture. An independent document finding may still block screening.
 
 ## Install and run
@@ -61,13 +61,13 @@ No additional secrets are required. Restart the corresponding server after a con
 
 * SCRFD detects faces. MediaPipe Face Landmarker supplies pose and landmarks. The live gate checks face count, margins, size, lighting, blur, eye and mouth contrast, orientation and centering. Obstruction detection is heuristic. A PDF uses page one.
 * The [MiniFASNetV2 ONNX distribution](https://github.com/yakhyo/face-anti-spoofing) uses an Apache-2.0 repository. The [reference implementation](https://github.com/yakhyo/face-anti-spoofing/blob/main/onnx_inference.py) uses an 80×80 BGR crop at 2.7× scale, float inputs and class 1 for live. Its class prediction supplies no validated DocShield cutoff. The [upstream Silent Face evaluation](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing/blob/master/README_EN.md) reports 97.8% TPR at 0.00001 FPR for its open-source APK. This cannot establish performance of this ONNX export or webcam pipeline.
-* The local research profile requires the 90th percentile of 1 minus the live-class softmax score below 0.5, a centered start within 12°, turns at least 10° from baseline and continuity cosine at least 0.35 against the first and previous face. These are experimental filters. Persistent screen borders and static faces veto comparison. Validated profiles additionally gate glare, periodicity, flat color and texture. Each stage needs three consecutive qualifying samples. The service rejects large pose jumps, gaps and incomplete recordings.
+* The guided profile checks the 90th percentile of the passive score, the change in yaw, and face continuity against the first and previous accepted face. The blink prompt checks that both eyes open, close and reopen relative to the measured baseline. Screen borders, glare, periodicity, flat color and texture supply additional evidence.
 * [InsightFace](https://github.com/deepinsight/insightface/tree/master/python-package) supplies the existing buffalo_s ArcFace embeddings. Its code is MIT and its provided pretrained weights are restricted to non-commercial research. Confirm model rights for any other use. Aligned 112×112 crops yield normalized 512-dimensional vectors. A normalized average of qualifying frontal vectors is compared with exactly one document portrait after all gates. Cosine ranges from −1 to 1. Higher means greater vector similarity. It has no universal identity probability or match threshold. No enrollment or identity search occurs.
-* The shipped engine has no calibrated match or mismatch thresholds. Use subject-disjoint training, calibration and held-out evaluation with representative cameras, lighting, demographics, genuine pairs, impostor pairs and attack media. Fit the decision bands and PAD limits against defined error targets, freeze the engine and evaluate on held-out subjects. A future profile must retain the pinned model settings, an independent version, dataset reference, engine `docshield-video-v3`, status `calibrated`, all eight keys in `face.liveness._REQUIRED_LIVENESS_THRESHOLDS` and `minimum_track_cosine`, `match_cosine`, `mismatch_cosine`. The lower mismatch boundary must be below the upper match boundary. Configuration validation cannot establish the provenance of a dataset. Restrict profile writes to trusted operators.
+* The bundled profile declares `docshield-live-v4` and names `docshield_calibrated_v1`. This checkout does not include a corresponding labeled validation set or an evaluation of those thresholds. Treat its decisions as demo results. Validate separately on held-out subjects, cameras and attack media before operational use. The Node policy settings also affect the decision. An uncalibrated research result still requires review.
 
 ## Request flow
 
-The scanner pauses after document checks. Node checks the owner, organization, user and version, then issues one expiring, single-use nonce with randomized turn order. The browser sends preview JPEGs about 550 ms apart with one request in flight. It records unmirrored WebM after explicit action. FastAPI decodes timestamps and samples around 10 fps. Node checks returned evidence, saves an attempt and audit reference, then the scanner requests a fresh screening bound to that attempt. The latest verdict is suppressed while stale. Missing or uncertain evidence alone adds no fraud points. Only a calibrated LIVE and MATCH can produce VERIFIED. Calibrated mismatch and spoof signals require human review. Service failures cannot clear a document.
+The scanner pauses after document checks. Node verifies the owner, organization, user and version, then issues a single-use challenge with randomized turn order. The browser submits one JPEG at a time. FastAPI evaluates progress in memory. Node saves the attempt and the scanner requests a fresh screening bound to its ID. A timeout also contributes a penalty to the existing biometric risk component based on the unfinished tasks. A timeout alone does not establish fraud.
 
 Use the existing Bearer token and `x-organization-id` on the Node base `http://localhost:5000/api/v1/documents/{id}`. Examples show selected fields and placeholders. Never share actual tokens, portraits, nonces or recordings in logs.
 
@@ -79,27 +79,27 @@ Content-Type: application/json
 ```
 
 ```json
-{"data":{"livenessChallenge":{"readiness":"research","document":{"ok":true,"count":1,"portrait":"<jpeg data URL>"},"versionId":"<version>","challengeId":"<id>","nonce":"<one-use>","durationSeconds":6,"actions":["CENTER","TURN_RIGHT","TURN_LEFT"],"expiresAt":"<ISO timestamp>"}}}
+{"data":{"livenessChallenge":{"readiness":"ready","document":{"ok":true,"count":1,"portrait":"<jpeg data URL>"},"versionId":"<version>","challengeId":"<id>","nonce":"<one-use>","durationSeconds":150,"actions":["CENTER","BLINK","TURN_RIGHT","TURN_LEFT"],"expiresAt":"<ISO timestamp>"}}}
 ```
 
-`POST /face-verification/quality` takes multipart field `frame` (JPEG up to 256 KiB), returning `data.quality` with count, ok, reason or measurements. The maximum preview rate is 130 per minute per user. Issuance and submission share a 20 per minute limit. Challenges expire after 45 seconds.
+Use `POST /face-verification/live-frame` with multipart fields `frame` (JPEG up to 256 KiB), `challengeId`, `nonce` and `sequence` starting at zero. Read `data.progress` for the feedback, completed task count and terminal flag. The submission deadline is 150 seconds. Finalization has 15 seconds of grace for an existing result or timeout. Use the following request to finalize.
 
 ```http
 POST /face-verification
 Content-Type: application/json
 
-{"livenessChallengeId":"<id>","livenessNonce":"<one-use>","livenessVideoBase64":"data:video/webm;base64,<recording>"}
+{"livenessChallengeId":"<id>","livenessNonce":"<one-use>"}
 ```
 
-Example from the static-frame test, with identifiers omitted.
+Timeout example from the static-image browser fixture with one completed prompt.
 
 ```json
-{"data":{"faceVerification":{"id":"<attempt>","metadata":{"biometric":{"engine":"docshield-video-v3","active":"INCOMPLETE","passive":"LIVE_CLASS","sampled_face_frames":58,"blurred_frames":2,"face_model":"buffalo_s","reason_code":"STATIC_FACE","liveness":"INCONCLUSIVE","comparison":"NOT_RUN","similarity":null,"outcome":"MANUAL_REVIEW_REQUIRED"}}}}}
+{"data":{"faceVerification":{"id":"<attempt>","metadata":{"biometric":{"active":"INCOMPLETE","completed_tasks":1,"task_score":25,"reason_code":"LIVENESS_TIMEOUT","liveness":"INCONCLUSIVE","comparison":"NOT_RUN","similarity":null,"outcome":"MANUAL_REVIEW_REQUIRED"}}}}}
 ```
 
-Alternatively send `{"manualReview":true}` without recording. Submit `POST /screening/run` with `{"faceVerificationId":"<attempt>"}`. Expect `data.screening.metadata.faceVerificationId` to match. Read `GET /face-verification`, `GET /screening` and `GET /risk`. The internal FastAPI endpoints under `/api/v1/face` are `GET /liveness/readiness`, `POST /quality?document=true` (multipart file) and `POST /session` (doc_image, video, challenge_actions_json).
+Alternatively send `{"manualReview":true}` without a camera. Submit `POST /screening/run` with `{"faceVerificationId":"<attempt>"}`. Expect `data.screening.metadata.faceVerificationId` to match. Read `GET /face-verification`, `GET /screening` and `GET /risk`. The internal FastAPI routes under `/api/v1/face` include `GET /liveness/readiness`, `POST /quality?document=true` and `POST /guided` for sample, finish and cancel operations.
 
-The recording limit is 6 MiB with a 1080p decode ceiling, 360 decoded frames and 5.55–6.5 s duration. The original document limit for this endpoint is 10 MiB. Temporary clip files close and unlink after processing. The browser stops camera tracks and keeps previews in memory until reset or navigation. Node strips portraits, landmarks and embeddings from the stored report. The new audit entry carries IDs, outcome, reason code, duration and engine. Legacy non-null numeric columns use zero for missing values internally. The v3 response uses null for unmeasured similarity and confidence. No score should be inferred from an empty field.
+The guided route uses transient frame processing and a short-lived server session. Camera images and embeddings are excluded from database reports. Browser previews remain in memory until reset or navigation. Keep one worker for each service while challenge state lives in process memory.
 
 ## Test record · 19 December 2026
 
@@ -115,7 +115,7 @@ npm --prefix backend install --no-save --package-lock=false playwright
 (cd backend && AI_SERVICE_URL=http://127.0.0.1:8000 node tests/biometricBrowser.mjs)
 ```
 
-23 Python tests and 17 Node tests passed. The Chrome integration, TypeScript and production build passed. Vite warned about large chunks. The local scanner, API health and model readiness returned HTTP 200. The browser exercised the camera and evidence components plus the real client requests. The database fixtures supply earlier modules. Full upload, physical sensor operation and visual inspection of exported PDFs remain untested. The complete database-seeding test suite was not run.
+24 Python tests and 18 Node tests passed. The Chrome integration, TypeScript and production build passed. Vite warned about large chunks. The local scanner, API health and model readiness returned HTTP 200. The browser exercised the camera and evidence components plus the real client requests. The database fixtures supply earlier modules. Full upload, physical sensor operation and visual inspection of exported PDFs remain untested. The complete database-seeding test suite was not run.
 
 | # | Scenario and expected result | Observation | Result |
 |---|---|---|---|
@@ -133,7 +133,7 @@ npm --prefix backend install --no-save --package-lock=false playwright
 | 12 | Deny camera access. Expect guidance, no capture. | Chrome test injected NotAllowedError after consent and displayed permission guidance. | Pass for browser event |
 | 13 | Disconnect camera. Expect retry. | Ended-track event displayed disconnect message and retry reopened preview. | Pass for browser event |
 | 14 | Missing or damaged PAD model must block initialization. | Missing asset and integrity errors detected. | Pass |
-| 15 | Missing calibration must block clearance. | Absent profile unavailable. Bundled uncalibrated profile research only. Invalid numeric settings rejected. | Pass |
+| 15 | Missing calibration must block clearance. | Absent profile unavailable. Invalid numeric settings rejected. | Pass |
 | 16 | Inference failure must remain unavailable. | Injected transport failure persisted VERIFICATION_UNAVAILABLE despite a client PASS claim. | Pass |
 | 17 | Submit expired session. Expect refusal. | Expired, replaced and wrong-version challenges refused. | Pass |
 | 18 | Repeat a submission. Expect a fresh recording to be required. | Used nonce and identical WebM rejected. No repeated inference. | Pass |
@@ -142,7 +142,7 @@ npm --prefix backend install --no-save --package-lock=false playwright
 
 ### Measured results and limits
 
-The last browser test used a 512×512 canvas MediaStream showing a single static fixture through Chrome MediaRecorder. A brief blur at 1.7 seconds was excluded. The engine processed 58 clear frames and dropped two. Inference took 1,736 ms, Express verification took 1,754 ms including inference and subsequent screening took 11 ms. Recording itself takes six seconds. These are single local observations. The sustained blur test blocked comparison. A separate controlled pose trace exercised real Buffalo S scoring and mandatory review. That test substitutes pose measurements and cannot establish live-session accuracy. **The passive model alone returned LIVE_CLASS on a still image.** The motion check stopped comparison. Do not rely on the passive result alone.
+The Chrome test used a static 512×512 canvas MediaStream with the actual camera component and inference services. The guide turned green during centering and red at the blink prompt. The test checked the 150-second allowance, then advanced the isolated browser clock and server fixture deadline. The result was 25/100, no portrait comparison and a review verdict. This covers the timeout logic without waiting 150 seconds. The Python guided success test uses controlled measurements. It does not measure physical liveness accuracy.
 
 The isolated ArcFace test cropped the central labeled faces from two live-image fixtures with additional tiny detections. Runtime never discards extra detections to force a score. The four pair scores are smoke checks. They do not measure accuracy. No representative labeled live and attack corpus or successful physical live sequence was available. FAR, FRR, APCER and BPCER are unevaluated. For physical trials record device, lighting, attack medium, expected label, actual outcome, gating reason and latency. Separate capture failures from comparison errors. Report false accepts per impostor attempt, false rejects per genuine attempt and PAD errors per attack type and bona fide presentation on a held-out set.
 

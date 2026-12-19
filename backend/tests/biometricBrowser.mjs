@@ -5,6 +5,7 @@ import { randomUUID as id } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
+import { livenessChallengeService as challenges } from '../src/services/faceVerification/livenessChallenge.service.js';
 import { createApp } from '../src/app.js';
 import { db } from '../src/database/db.js';
 import { env } from '../src/config/env.js';
@@ -27,7 +28,8 @@ try {
   const u=id(), o=id(), d=id(), v=id();
   await db.execute("INSERT INTO users(id,name,email,password_hash) VALUES (?,'QA',?,'disabled')",[u,u+'@example.invalid']);
   await db.execute("INSERT INTO organizations(id,name,slug,created_by) VALUES (?,'QA',?,?)",[o,o,u]);
-  await db.execute("INSERT INTO organization_members(id,organization_id,user_id,role_id) SELECT ?,?,?,id FROM roles LIMIT 1",[id(),o,u]);
+  await db.execute("INSERT INTO user_roles(user_id,role_id) SELECT ?,id FROM roles WHERE slug='screening_officer'",[u]);
+  await db.execute("INSERT INTO organization_members(id,organization_id,user_id,role_id) SELECT ?,?,?,id FROM roles WHERE slug='screening_officer'",[id(),o,u]);
   await db.execute("INSERT INTO documents(id,organization_id,uploaded_by,name,original_filename,mime_type,file_size,storage_key) VALUES (?,?,?,'QA','QA.jpg','image/jpeg',?,'local')",[d,o,u,file.length]);
   await db.execute("INSERT INTO document_versions(id,document_id,version_number,storage_key,original_filename,mime_type,file_size,checksum,uploaded_by) VALUES (?,?,1,'local','QA.jpg','image/jpeg',?,'fixture',?)",[v,d,file.length,u]);
   await db.execute("INSERT INTO document_extractions(id,document_id,version_id,organization_id,status,confidence_score,extractor_name) VALUES (?,?,?,?,'COMPLETED',.97,'qa')",[id(),d,v,o]);
@@ -63,6 +65,7 @@ try {
     window.$RefreshReg$=()=>{}
     window.$RefreshSig$=()=>type=>type
     window.__vite_plugin_react_preamble_installed__=true
+    await import('/src/index.css')
     const React=(await import('/node_modules/.vite/deps/react.js')).default
     const {createRoot}=(await import('/node_modules/.vite/deps/react-dom_client.js')).default
     const {CameraCapture}=await import('/src/components/common/CameraCapture.tsx')
@@ -70,8 +73,8 @@ try {
     const {screeningApi}=await import('/src/lib/api/screening.api.ts')
     const {BiometricEvidence}=await import('/src/components/common/BiometricEvidence.tsx')
     window.verify=async () => {
-      const {challengeId,nonce,videoBase64}=window.capture
-      const result=await faceVerificationApi.verifyFace('${d}',{livenessChallengeId:challengeId,livenessNonce:nonce,livenessVideoBase64:videoBase64})
+      const {challengeId,nonce}=window.capture
+      const result=await faceVerificationApi.verifyFace('${d}',{livenessChallengeId:challengeId,livenessNonce:nonce})
       root.render(React.createElement(BiometricEvidence,{result}))
       return result
     }
@@ -88,8 +91,6 @@ try {
       const ctx=c.getContext('2d')
       const scaled=await createImageBitmap(img,{resizeWidth:512,resizeHeight:512})
       setInterval(()=>{
-        const elapsed=performance.now()-window.starting
-        ctx.filter=elapsed>=1700 && elapsed<1900 ? 'blur(3px)' : 'none'
         ctx.drawImage(scaled,0,0)
       },50)
       window.stream=c.captureStream(20)
@@ -107,29 +108,36 @@ try {
   console.log('Consent and permission denial passed');
   await page.evaluate(()=>window.deny=false);
   await page.getByText('Retry verification').click();
-  await page.getByText(/One clear face/).waitFor();
+  await page.locator('[data-testid="face-guide-boundary"][data-aligned="true"]').waitFor();
   await page.evaluate(()=>window.stream.getVideoTracks()[0].dispatchEvent(new Event('ended')));
   await page.getByText(/Camera disconnected/).waitFor();
   console.log('Camera disconnect passed');
   await page.getByText('Retry verification').click();
-  await page.getByText(/One clear face/).waitFor();
-  await page.evaluate(()=>window.starting=performance.now());
-  await page.getByText('Record and verify').click();
+  await page.locator('[data-testid="face-guide-boundary"][data-aligned="true"]').waitFor();
+  assert.equal(await page.getByRole('button',{name:/record/i}).count(),0);
+  await page.getByText(/Blink slowly with both eyes/).first().waitFor();
+  await page.locator('[data-testid="face-guide-boundary"][data-aligned="false"]').waitFor();
+  const [entry]=[...challenges.pending.values()].filter(value=>value.documentId===d);
+  assert.ok(Math.abs(entry.expiresAt-entry.startedAt-150000)<100);
+  assert.equal(entry.best,1);
+  // Advance only this fixture's deadline and its isolated page clock.
+  entry.expiresAt=Date.now()-500;
+  await page.evaluate(()=>{const now=Date.now.bind(Date);Date.now=()=>now()+151000;});
   await page.waitForFunction(()=>window.capture);
+  assert.equal(await page.evaluate(()=>window.capture.timedOut),true);
   assert.equal(await page.evaluate(()=>window.stream.active),false);
   const face=await page.evaluate(()=>window.verify());
-  await page.getByText('MANUAL REVIEW REQUIRED',{exact:true}).waitFor();
+  await page.getByText('LIVENESS NOT VERIFIED · TIME LIMIT EXCEEDED',{exact:true}).waitFor();
+  await page.getByText(/Task score: 25 \/ 100/).waitFor();
   assert.equal((await api('/'+d+'/screening')).screening,null);
   const bio=face.metadata.biometric;
-  console.log('Browser WebM',bio.reason_code,bio.sampled_face_frames,bio.inference_ms);
-  console.log('Model and excluded blur',bio.face_model,bio.blurred_frames);
-  assert.equal(bio.face_model,'buffalo_s');
-  assert.ok(bio.blurred_frames >= 1);
-  assert.ok(bio.sampled_face_frames >= 50);
-  await page.getByText('Blurred frames excluded').waitFor();
-  await page.getByText(/InsightFace Buffalo S/).waitFor();
+  assert.equal(bio.reason_code,'LIVENESS_TIMEOUT');
+  assert.equal(bio.task_score,25);
+  assert.equal(bio.completed_tasks,1);
   assert.equal(bio.active,'INCOMPLETE');
+  assert.equal(bio.comparison,'NOT_RUN');
   assert.equal(bio.similarity,null);
+  console.log('Automatic prompts, green/red boundary and scored timeout passed');
   const screening=await page.evaluate(id=>window.finish(id),face.id);
   assert.notEqual(screening.id,initial.id);
   assert.equal(screening.verdict,'REVIEW_REQUIRED');

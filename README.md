@@ -1431,7 +1431,7 @@ A reset command should require an explicit flag and target a disposable organiza
 | First scan is slow | Check model download logs, readiness and whether the Python process restarts between requests. |
 | Image upload fails | Check MIME type, upload limits, storage credentials and encryption key format. |
 | Download fails after a configuration change | Check the key used for that file version before replacing any secrets. |
-| Camera opens in manual review | See [Module 4 setup and test results](docs/module4.md). In development, consenting to verification sends sampled preview frames and a six-second recording to the local services. A provisional cosine requires all research checks. Human review remains mandatory without a validated profile. |
+| Camera opens in manual review | See [Module 4 setup and tests](docs/module4.md). Camera checks start after consent. Follow the four prompts within 150 seconds. A timeout shows the task score and skips face comparison. |
 | Camera challenge unavailable | Check AI service connectivity. For camera access, check browser permissions and use localhost or a secure origin. |
 | Summary differs from a case | Check filters, pagination, document version and whether screening has completed. |
 
