@@ -732,11 +732,14 @@ export interface WatchlistEntry {
   organization_id: string | null;
   document_number: string;
   full_name: string | null;
+  date_of_birth?: string | null;
   nationality: string | null;
   reason: string;
   risk_level: RiskLevel;
   listed_by: string;
+  source?: string;
   is_active: boolean;
+  expires_at?: string | null;
   metadata: Record<string, any> | null;
   created_at: string;
   updated_at: string;

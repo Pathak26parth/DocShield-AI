@@ -6,8 +6,14 @@ export class WatchlistController {
   listWatchlists = async (req, res, next) => {
     try {
       const organizationId = req.organization?.id || null;
-      const { search, page, limit } = req.query;
-      const result = await watchlistService.listWatchlists({ organizationId, search, page, limit });
+      const { search, includeInactive, page, limit } = req.query;
+      const result = await watchlistService.listWatchlists({
+        organizationId,
+        search,
+        includeInactive: includeInactive === 'true',
+        page,
+        limit,
+      });
       return ResponseUtil.sendPaginated(res, result.data, {
         total: result.total,
         page: Number(page) || 1,
@@ -28,6 +34,36 @@ export class WatchlistController {
       };
       const entry = await watchlistService.createWatchlistEntry(req.body, organizationId, reqMeta);
       return ResponseUtil.sendSuccess(res, entry, 'Watchlist alert registered successfully', 201);
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  updateWatchlist = async (req, res, next) => {
+    try {
+      const organizationId = req.organization?.id || null;
+      const reqMeta = {
+        userId: req.user?.id || req.user?.userId,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      };
+      const updated = await watchlistService.updateWatchlistEntry(req.params.id, organizationId, req.body, reqMeta);
+      return ResponseUtil.sendSuccess(res, updated, 'Watchlist entry updated successfully');
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  importCsv = async (req, res, next) => {
+    try {
+      const organizationId = req.organization?.id || null;
+      const reqMeta = {
+        userId: req.user?.id || req.user?.userId,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      };
+      const report = await watchlistService.importCsv(req.body.csvText, organizationId, reqMeta);
+      return ResponseUtil.sendSuccess(res, report, 'Watchlist CSV import completed');
     } catch (err) {
       next(err);
     }

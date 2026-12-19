@@ -1,5 +1,6 @@
 // src/services/validation/documentValidation.service.js
 import { watchlistRepository } from '../../repositories/watchlist.repository.js';
+import { mockExternalRegistryAdapter } from '../watchlistRegistry.adapter.js';
 import { PassportParser } from '../parsers/passportParser.js';
 import { auditService } from '../audit.service.js';
 import { AUDIT_ACTIONS } from '../../config/constants.js';
@@ -659,47 +660,72 @@ export class DocumentValidationService {
       };
     }
 
-    // --- 6. Watchlist & Interpol SLTD Cross-Matching ---
+    // --- 6. Local Watchlist Cross-Matching (with mock external registry stub) ---
     const searchDocNum = getVal(extractedFields, 'passportNumber', 'passport_number', 'visaNumber', 'visa_number', 'idNumber', 'id_number', 'licenseNumber', 'license_number', 'permitNumber', 'permit_number');
     const searchName = getVal(extractedFields, 'fullName', 'name', 'holderName');
+    const rawDob = getVal(extractedFields, 'dateOfBirth', 'date_of_birth', 'mrz_date_of_birth');
+    const normalizedDob = rawDob ? normDate(rawDob) : null;
+    const validIsoDob = normalizedDob && /^\d{4}-\d{2}-\d{2}$/.test(normalizedDob) ? normalizedDob : null;
 
     try {
       const matches = [];
+      const seenIds = new Set();
+      const pushMatches = (rows) => {
+        for (const row of rows) {
+          if (!seenIds.has(row.id)) {
+            seenIds.add(row.id);
+            matches.push(row);
+          }
+        }
+      };
+
       if (searchDocNum) {
-        const numMatches = await watchlistRepository.findByDocumentNumber(searchDocNum, organizationId);
-        matches.push(...numMatches);
+        pushMatches(await watchlistRepository.findByDocumentNumber(searchDocNum, organizationId));
       }
 
-      if (searchName && matches.length === 0) {
-        const nameMatches = await watchlistRepository.findByName(searchName, organizationId);
-        matches.push(...nameMatches);
+      if (searchName && validIsoDob) {
+        pushMatches(await watchlistRepository.findByNameAndDob(searchName, validIsoDob, organizationId));
+      } else if (searchName && matches.length === 0) {
+        pushMatches(await watchlistRepository.findByName(searchName, organizationId));
       }
+
+      const externalMock = await mockExternalRegistryAdapter.lookup({
+        documentNumber: searchDocNum,
+        fullName: searchName,
+        dateOfBirth: validIsoDob,
+      });
 
       if (matches.length > 0) {
         const primaryMatch = matches[0];
         checks.watchlistCheck = {
           status: 'HIT_DETECTED',
+          source: 'local watchlist',
+          externalRegistry: externalMock.source,
           matches: matches.map((m) => ({
             documentNumber: m.document_number,
             fullName: m.full_name,
+            dateOfBirth: m.date_of_birth || null,
             reason: m.reason,
             riskLevel: m.risk_level,
-            listedBy: m.listed_by,
+            listedBy: m.listed_by || 'local watchlist',
+            source: m.source || 'local watchlist',
           })),
         };
 
         findings.push({
           rule: 'WATCHLIST_HIT_ALERT',
           severity: primaryMatch.risk_level || 'CRITICAL',
-          title: `Border Watchlist Hit: ${primaryMatch.reason.replace(/_/g, ' ')}`,
-          description: `Document or traveler matches active alert listed by ${primaryMatch.listed_by}.`,
-          evidence: `Watchlist Entry: Doc #${primaryMatch.document_number} (${primaryMatch.full_name || 'Named Subject'}) - Reason: ${primaryMatch.reason}`,
+          title: `Local Watchlist Hit: ${primaryMatch.reason.replace(/_/g, ' ')}`,
+          description: `Document or traveler matches active alert in local watchlist (${primaryMatch.listed_by || 'local watchlist'}).`,
+          evidence: `Local Watchlist Entry: Doc #${primaryMatch.document_number} (${primaryMatch.full_name || 'Named Subject'}) - Reason: ${primaryMatch.reason}`,
         });
         totalRiskImpact += 45;
       } else {
         checks.watchlistCheck = {
           status: 'CLEAR',
-          details: 'No matches found in Interpol SLTD or Border Watchlist database.',
+          source: 'local watchlist',
+          externalRegistry: externalMock.source,
+          details: 'No active non-expired matches found in local watchlist.',
           matches: [],
         };
       }
@@ -707,7 +733,8 @@ export class DocumentValidationService {
       logger.warn(`Watchlist query error: ${err.message}`);
       checks.watchlistCheck = {
         status: 'UNAVAILABLE',
-        details: 'Watchlist database temporarily unreachable.',
+        source: 'local watchlist',
+        details: 'Local watchlist database temporarily unreachable.',
         matches: [],
       };
     }

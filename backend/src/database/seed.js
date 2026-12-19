@@ -180,10 +180,10 @@ const INITIAL_WATCHLIST_RECORDS = [
     documentNumber: 'E88920194',
     fullName: 'Alexander Rostov',
     nationality: 'RUS',
-    reason: 'INTERPOL_RED_NOTICE_FRAUD',
+    reason: 'FRAUD_ALERT_SAMPLE',
     riskLevel: 'CRITICAL',
-    listedBy: 'INTERPOL_SLTD',
-    metadata: { alertType: 'Stolen Blank Passport & Financial Fraud', noticeId: 'RN-2026-0812' },
+    listedBy: 'local watchlist',
+    metadata: { alertType: 'Sample Local Watchlist Alert', noticeId: 'LW-2026-0812' },
   },
   {
     documentNumber: 'P12398471',
@@ -191,8 +191,8 @@ const INITIAL_WATCHLIST_RECORDS = [
     nationality: 'MEX',
     reason: 'STOLEN_PASSPORT_ALERT',
     riskLevel: 'CRITICAL',
-    listedBy: 'BORDER_SECURITY_DIRECTIVE',
-    metadata: { alertType: 'Reported Stolen at Transit Airport', reportedDate: '2026-01-15' },
+    listedBy: 'local watchlist',
+    metadata: { alertType: 'Reported Stolen Document (Local Entry)', reportedDate: '2026-01-15' },
   },
   {
     documentNumber: 'V9842109',
@@ -200,8 +200,8 @@ const INITIAL_WATCHLIST_RECORDS = [
     nationality: 'UKR',
     reason: 'REVOKED_VISA_TAMPER_ALERT',
     riskLevel: 'HIGH',
-    listedBy: 'IMMIGRATION_ENFORCEMENT',
-    metadata: { alertType: 'Forged Consular Stamp & Modified Stay Limit', noticeId: 'VI-984-2' },
+    listedBy: 'local watchlist',
+    metadata: { alertType: 'Revoked Visa (Local Entry)', noticeId: 'LW-984-2' },
   },
 ];
 

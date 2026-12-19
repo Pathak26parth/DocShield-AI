@@ -4,7 +4,12 @@ import { watchlistController } from '../controllers/watchlist.controller.js';
 import { requireAuth, requirePermission } from '../middleware/auth.middleware.js';
 import { resolveOrganization } from '../middleware/organization.middleware.js';
 import { validateBody, validateQuery } from '../middleware/validate.middleware.js';
-import { createWatchlistSchema, queryWatchlistSchema } from '../validators/watchlist.validator.js';
+import {
+  createWatchlistSchema,
+  updateWatchlistSchema,
+  importWatchlistCsvSchema,
+  queryWatchlistSchema,
+} from '../validators/watchlist.validator.js';
 
 const router = Router();
 
@@ -26,6 +31,26 @@ router.post(
   resolveOrganization,
   validateBody(createWatchlistSchema),
   watchlistController.createWatchlist
+);
+
+// Bulk CSV import with per-row validation report (Supervisor, Admin)
+router.post(
+  '/import',
+  requireAuth,
+  requirePermission('watchlist:import'),
+  resolveOrganization,
+  validateBody(importWatchlistCsvSchema),
+  watchlistController.importCsv
+);
+
+// Update existing watchlist entry (Supervisor, Admin)
+router.patch(
+  '/:id',
+  requireAuth,
+  requirePermission('watchlist:update'),
+  resolveOrganization,
+  validateBody(updateWatchlistSchema),
+  watchlistController.updateWatchlist
 );
 
 // Delete / deactivate watchlist entry (Supervisor, Admin)
