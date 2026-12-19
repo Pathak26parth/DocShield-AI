@@ -422,7 +422,7 @@ export const MissionCommandPage: React.FC = () => {
                 </div>
                 {policies?.livenessConfig && (
                   <Badge variant="neutral" size="sm" className="font-mono self-start sm:self-auto">
-                    Liveness Profile: {policies.livenessConfig.label}
+                    Liveness Profile: {policies.livenessConfig.level}
                   </Badge>
                 )}
               </div>
@@ -499,7 +499,7 @@ export const MissionCommandPage: React.FC = () => {
                       </div>
                       <div className="text-[11px] text-[var(--text-3)] font-mono">
                         {policies?.livenessConfig
-                          ? `Timeout ${(policies.livenessConfig.challengeTimeoutMs / 1000).toFixed(0)}s • Min pass score ${policies.livenessConfig.minLivenessPassScore}`
+                          ? policies.livenessConfig.description
                           : 'STANDARD or STRICT challenge enforcement'}
                       </div>
                       <div className="text-[11px] text-[var(--text-3)] font-mono">

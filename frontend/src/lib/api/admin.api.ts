@@ -106,11 +106,11 @@ export interface EffectivePolicies {
   tampering_sensitivity: PolicyEntry<number>;
   session_inactivity_timeout: PolicyEntry<number>;
   livenessConfig: {
-    label: string;
-    challengeTimeoutMs: number;
-    requiredPoseSteps: number;
-    minLivenessPassScore: number;
-    requireBlink: boolean;
+    level: string;
+    minClearFrames: number;
+    maxBlurRatio: number;
+    maxSpoofScore: number;
+    description: string;
   };
 }
 
