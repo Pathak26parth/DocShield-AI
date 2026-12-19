@@ -338,7 +338,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
 
   y += cardHeight + 5;
 
-  // 4. Middle Section: Document Breakdown & Enclave Attestation (2 Columns)
+  // 4. Middle Section: Document Breakdown & Biometric Outcomes (2 Columns)
   const halfWidth = (contentWidth - 4) / 2; // 89mm
   const midSectionHeight = 38;
 
@@ -358,7 +358,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(colors.textMuted[0], colors.textMuted[1], colors.textMuted[2]);
-    doc.text('No documents screened in this ledger yet.', margin + 4, barY + 6);
+    doc.text('No documents screened yet.', margin + 4, barY + 6);
   } else {
     categories.slice(0, 4).forEach(([type, count]) => {
       const pct = totalDocs > 0 ? Math.round((count / totalDocs) * 100) : 0;
@@ -387,7 +387,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
     });
   }
 
-  // Column B: Cryptographic Enclave Attestation
+  // Column B: Biometric Outcomes Summary
   const colBX = margin + halfWidth + 4;
   doc.setFillColor(colors.bgSurface[0], colors.bgSurface[1], colors.bgSurface[2]);
   doc.setDrawColor(colors.borderHairline[0], colors.borderHairline[1], colors.borderHairline[2]);
@@ -423,7 +423,7 @@ export function generateDocShieldPdfReport(options: GenerateReportOptions): void
 
   y += midSectionHeight + 5;
 
-  // 5. Live Cryptographic Screening Ledger Table
+  // 5. Screening Records Table
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(colors.textPrimary[0], colors.textPrimary[1], colors.textPrimary[2]);

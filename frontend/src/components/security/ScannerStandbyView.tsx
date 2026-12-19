@@ -97,14 +97,14 @@ export const ScannerStandbyView: React.FC<ScannerStandbyViewProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-[var(--text-3)] font-mono">
-              Ready for Document Stream · Hardware TEE Active
+              Ready for Document Stream · Local Pipeline Armed
             </p>
           </div>
         </div>
 
         <Badge variant="accent" size="sm" className="font-mono">
           <Radio className="w-3 h-3 animate-pulse text-[var(--accent)]" />
-          ENCLAVE ARMED
+          PIPELINE READY
         </Badge>
       </div>
 
@@ -176,7 +176,7 @@ export const ScannerStandbyView: React.FC<ScannerStandbyViewProps> = ({
                   CHIP
                 </div>
                 <div className="text-[9px] font-mono text-[var(--text-3)]">
-                  SHA-256 Merkle DAG Verified
+                  SHA-256 File Integrity Check
                 </div>
               </div>
             </div>
@@ -198,7 +198,7 @@ export const ScannerStandbyView: React.FC<ScannerStandbyViewProps> = ({
       {/* Bottom Telemetry Matrix (4 Engine Status Chips) */}
       <div className="relative z-10 pt-4 border-t border-[var(--border)]">
         <div className="text-[10px] font-mono text-[var(--text-3)] uppercase tracking-wider mb-2 font-bold flex items-center justify-between">
-          <span>Active Pipeline Enclave Engines</span>
+          <span>Active Screening Pipeline Modules</span>
           <span className="text-[var(--accent)]">4 of 4 Ready</span>
         </div>
 
@@ -215,11 +215,11 @@ export const ScannerStandbyView: React.FC<ScannerStandbyViewProps> = ({
 
           <div className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]">
             <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-3)] mb-0.5">
-              <span>MOD 2: SLTD</span>
-              <span className="text-[var(--safe)] font-bold">● 100%</span>
+              <span>MOD 2: RULES</span>
+              <span className="text-[var(--safe)] font-bold">● ACTIVE</span>
             </div>
             <span className="text-[11px] font-mono font-bold text-[var(--text-1)] block truncate">
-              Interpol Watchlist
+              Local Watchlist
             </span>
           </div>
 

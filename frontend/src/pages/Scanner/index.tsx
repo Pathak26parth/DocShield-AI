@@ -79,7 +79,7 @@ export const ScannerPage: React.FC = () => {
   const getPhaseInfo = (currentPhase: ScanPhase, currentDocType: DocType) => {
     const base = {
       idle: { label: 'Ready', detail: 'Drop document & capture live traveler photo to begin border screening', progress: 0 },
-      uploading: { label: 'Enclave Ingestion', detail: 'Hashing payload to Hardware-Isolated TEE memory...', progress: 15 },
+      uploading: { label: 'Document Ingestion', detail: 'Uploading and hashing payload for screening pipeline...', progress: 15 },
       extracting: {
         label: 'Module 1: OCR Extraction',
         detail:
@@ -93,7 +93,7 @@ export const ScannerPage: React.FC = () => {
       validating: {
         label: 'Module 2: Doc Validation',
         detail:
-          currentDocType === 'PASSPORT' ? 'Calculating ICAO 9303 check digits & Interpol SLTD database...' :
+          currentDocType === 'PASSPORT' ? 'Calculating ICAO 9303 check digits & local watchlist checks...' :
           currentDocType === 'VISA' ? 'Calculating ICAO 9303 MRV check digits, entry permissions & stay duration...' :
           currentDocType === 'NATIONAL_ID' ? 'Verifying Verhoeff dihedral D5 mathematical check digits...' :
           currentDocType === 'DRIVING_LICENSE' ? 'Verifying licensing authority database & validity terms...' :
@@ -314,13 +314,13 @@ export const ScannerPage: React.FC = () => {
 
       // Process Stage 2: Document Standards & ICAO Validation
       setPhase('validating');
-      addLog(`→ Running Module 2: Document Standards, Format Rules & Interpol SLTD Database...`);
+      addLog(`→ Running Module 2: Document Standards, Format Rules & Local Watchlist...`);
 
       if (valStage && valStage.status === 'passed') {
-        addLog(`✓ Module 2 (Document Validation & SLTD) Passed.`);
+        addLog(`✓ Module 2 (Document Validation & Watchlist) Passed.`);
       } else {
         const failReason = valStage?.reason || (isDocTypeMismatch() ? 'Document is not valid as per selected category format' : 'Document failed validation standards');
-        addLog(`✗ Module 2 (Document Validation & SLTD) Failed: ${failReason}`);
+        addLog(`✗ Module 2 (Document Validation & Watchlist) Failed: ${failReason}`);
       }
 
       // Process Stage 3: Tampering Forensics
@@ -796,9 +796,9 @@ export const ScannerPage: React.FC = () => {
 
       <Reveal className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
         <SectionHeader
-          eyebrow="AI Border Checkpoint Enclave"
+          eyebrow="AI Border Checkpoint"
           title="Fake Identity & Document Screening System"
-          description="Instant border verification: Module 1 OCR Extraction, Module 2 ICAO Standards & Interpol SLTD Validation, Module 3 Tampering Forensics, and Module 4 Biometric Webcam Face Matching."
+          description="Instant border verification: Module 1 OCR Extraction, Module 2 ICAO Standards & Local Watchlist Validation, Module 3 Tampering Forensics, and Module 4 Biometric Webcam Face Matching."
         />
 
         {error && (
@@ -897,7 +897,7 @@ export const ScannerPage: React.FC = () => {
                     <span className="text-[10px] font-bold uppercase text-[var(--text-3)]">
                       Screening Pipeline Hierarchy
                     </span>
-                    <Badge variant="accent" size="sm">Sequential TEE</Badge>
+                    <Badge variant="accent" size="sm">Sequential Pipeline</Badge>
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-[11px]">
                     <div className="p-2 rounded bg-[var(--surface-raised)] border border-[var(--border)] flex items-center justify-between">
@@ -1188,7 +1188,7 @@ export const ScannerPage: React.FC = () => {
                   {[
                     { id: 'overview', label: 'Screening Factors' },
                     { id: 'ocr', label: 'Module 1: OCR Fields' },
-                    { id: 'validation', label: 'Module 2: Validation & SLTD' },
+                    { id: 'validation', label: 'Module 2: Validation & Watchlist' },
                     { id: 'tampering', label: 'Module 3: Tampering AI' },
                     { id: 'biometrics', label: 'Module 4: Face Match' },
                   ].map((t) => (

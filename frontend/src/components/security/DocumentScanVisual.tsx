@@ -224,7 +224,7 @@ export const DocumentScanVisual: React.FC<DocumentScanVisualProps> = ({
 
       {/* Footer metadata telemetry */}
       <div className="px-4 py-2 border-t border-[var(--border)] bg-[var(--surface-alt)] flex items-center justify-between text-[10px] font-mono text-[var(--text-3)]">
-        <span>MODE: ZERO-TRUST TEE</span>
+        <span>MODE: PIPELINE SCAN</span>
         <span>SHA-256: 8f2a1c9e...4a8c3b7d</span>
         <span className="text-[var(--safe)]">AES-256 ENCRYPTED</span>
       </div>

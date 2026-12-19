@@ -9,8 +9,7 @@ import {
   Server,
 } from 'lucide-react';
 import { SystemTelemetry, StageLatencySummary } from '../../lib/api/admin.api';
-import { Badge } from '../../components/ui/badge';
-import { Button } from '../../components/ui/button';
+import { Badge, Button } from '../../components/ui';
 
 interface SystemStatusPanelProps {
   telemetry: SystemTelemetry | null;
@@ -110,12 +109,8 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
               MySQL Database
             </span>
             <Badge
-              variant="outline"
-              className={
-                dbConnected
-                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                  : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
-              }
+              variant={dbConnected ? 'safe' : 'threat'}
+              size="sm"
             >
               {telemetry.database?.status || 'unavailable'}
             </Badge>
@@ -133,14 +128,14 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
               FastAPI AI Engine (/ready)
             </span>
             <Badge
-              variant="outline"
-              className={
+              variant={
                 aiStatus === 'ready'
-                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  ? 'safe'
                   : aiStatus === 'not_ready'
-                    ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                    : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                    ? 'warning'
+                    : 'threat'
               }
+              size="sm"
             >
               {aiStatus}
             </Badge>
@@ -157,7 +152,7 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
               <Cpu className="w-4 h-4 text-indigo-400" />
               Backend Host &amp; Runtime
             </span>
-            <Badge variant="outline" className="bg-slate-800 text-slate-300 border-slate-700 font-mono">
+            <Badge variant="neutral" size="sm" className="font-mono">
               {telemetry.system.nodeVersion}
             </Badge>
           </div>

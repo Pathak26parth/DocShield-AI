@@ -37,11 +37,11 @@ const TIERS = [
     description: 'For global enterprises, healthcare, defense, and fintech.',
     features: [
       'Unlimited scans & batch ingest',
-      'Dedicated VPC / On-Premise TEE deployment',
+      'Dedicated VPC / On-Premise deployment (TEE Roadmap)',
       'Custom compliance rule engine & SIEM integration',
       '99.99% uptime SLA with dedicated CSM',
       'SAML SSO, SCIM & RBAC granular roles',
-      'Hardware Security Module (HSM) key isolation',
+      'External KMS / HSM key isolation (Roadmap)',
     ],
     cta: 'Talk to Enterprise Sales',
     accent: false,
@@ -62,8 +62,8 @@ export const EnterprisePage: React.FC = () => {
       <Reveal className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
         <SectionHeader
           eyebrow="Trust Infrastructure"
-          title="Enterprise Security Built for Scale."
-          description="Hardware-isolated Trusted Execution Environments, FIPS 140-3 HSM key management, and zero-trust document processing for mission-critical workloads."
+          title="Enterprise Security & Deployment Roadmap."
+          description="Role-based access governance, encrypted storage, append-only audit logs, and a hardware-isolation Roadmap (TEE/HSM/SOC 2) for regulated workloads."
         />
 
         {/* Enterprise Architecture Blueprint Visualizer */}
@@ -71,43 +71,43 @@ export const EnterprisePage: React.FC = () => {
           <div className="flex items-center justify-between mb-4 border-b border-[var(--border)] pb-3">
             <div>
               <span className="text-xs font-mono font-bold uppercase text-[var(--accent)] block">
-                Deployment Architecture
+                Deployment Architecture (Includes Roadmap Controls)
               </span>
               <span className="text-sm font-bold text-[var(--text-1)]">
-                Zero-Trust TEE Enclave Isolation Model
+                Current Controls &amp; Enterprise Hardware Isolation Roadmap
               </span>
             </div>
-            <Badge variant="safe" size="sm">FIPS 140-3 Level 3</Badge>
+            <Badge variant="warning" size="sm">Roadmap: TEE / HSM / SOC 2</Badge>
           </div>
 
           <div className="grid sm:grid-cols-3 gap-4 font-mono text-xs mb-4">
             <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
               <div className="text-[var(--accent)] font-bold mb-1">01. INGESTION GATEWAY</div>
               <p className="text-[var(--text-2)] text-[11px] font-sans leading-relaxed">
-                Documents are received over mTLS, decrypted solely within volatile enclave RAM, and never written to disk unencrypted.
+                Documents are authenticated, validated against RBAC permissions, encrypted with AES-256-GCM storage controls, and routed to the screening pipeline.
               </p>
             </div>
 
             <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
-              <div className="text-[var(--ai)] font-bold mb-1">02. PARALLEL TEE ENCLAVES</div>
+              <div className="text-[var(--ai)] font-bold mb-1">02. AI SCREENING &amp; TEE ROADMAP</div>
               <p className="text-[var(--text-2)] text-[11px] font-sans leading-relaxed">
-                Six neural models execute in hardware-isolated memory (Intel SGX / AWS Nitro Enclaves), cryptographically verified by attestation.
+                OCR, format rules, tampering forensics, and face biometrics execute via the FastAPI pipeline. Hardware TEE execution (SGX/Nitro) is a Roadmap item.
               </p>
             </div>
 
             <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
-              <div className="text-[var(--safe)] font-bold mb-1">03. MERKLE AUDIT TRAIL</div>
+              <div className="text-[var(--safe)] font-bold mb-1">03. APPEND-ONLY AUDIT TRAIL</div>
               <p className="text-[var(--text-2)] text-[11px] font-sans leading-relaxed">
-                Sanitized artifacts receive forensic watermarks and tamper-evident Merkle proofs for direct export to your SIEM/SOC.
+                Every scan, manual review, policy update, and export writes a redacted append-only audit row. Hash-chained ledgers and SIEM streaming are on the Roadmap.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-[10px] font-mono text-[var(--text-3)] pt-2 border-t border-[var(--border)]">
-            <span>SOC 2 TYPE II CERTIFIED</span>
-            <span>HIPAA COMPLIANT</span>
-            <span>GDPR ART. 9 READY</span>
-            <span>ISO 27001 ACCREDITED</span>
+            <span>RBAC &amp; AUDIT LOGGING ACTIVE</span>
+            <span>AES-256 ENCRYPTED STORAGE</span>
+            <span>ROADMAP: SOC 2 / HSM / TEE</span>
+            <span>ROADMAP: EXTERNAL WATCHLISTS</span>
           </div>
         </Card>
 

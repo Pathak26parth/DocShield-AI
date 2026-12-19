@@ -282,32 +282,44 @@ export class AdminController {
    */
   async getAdminOverview(req, res, next) {
     try {
-      const recentScreenings = await db.query(
-        `SELECT s.id, s.document_id, s.organization_id, s.verdict, s.overall_risk_score, s.overall_risk_level, s.created_at,
-                d.name AS document_name, d.document_type, o.name AS organization_name
-         FROM document_screenings s
-         LEFT JOIN documents d ON s.document_id = d.id
-         LEFT JOIN organizations o ON s.organization_id = o.id
-         ORDER BY s.created_at DESC
-         LIMIT 10`
-      );
-
-      const recentAudits = await db.query(
-        `SELECT a.id, a.action, a.resource_type, a.resource_id, a.metadata, a.created_at, a.ip_address,
-                u.email AS user_email, u.name AS user_name
-         FROM audit_logs a
-         LEFT JOIN users u ON a.actor_user_id = u.id
-         ORDER BY a.created_at DESC
-         LIMIT 12`
-      );
-
-      const topWatchlists = await db.query(
-        `SELECT id, full_name, document_number, nationality, reason, risk_level, listed_by, source, created_at
-         FROM watchlists
-         WHERE is_active = TRUE AND (expires_at IS NULL OR expires_at > NOW())
-         ORDER BY created_at DESC
-         LIMIT 6`
-      );
+      const [
+        recentScreenings,
+        recentAudits,
+        topWatchlists,
+        userRows,
+        scrRows,
+        reviewRows,
+        watchRows,
+      ] = await Promise.all([
+        db.query(
+          `SELECT s.id, s.document_id, s.organization_id, s.verdict, s.overall_risk_score, s.overall_risk_level, s.created_at,
+                  d.name AS document_name, d.document_type, o.name AS organization_name
+           FROM document_screenings s
+           LEFT JOIN documents d ON s.document_id = d.id
+           LEFT JOIN organizations o ON s.organization_id = o.id
+           ORDER BY s.created_at DESC
+           LIMIT 10`
+        ),
+        db.query(
+          `SELECT a.id, a.action, a.resource_type, a.resource_id, a.metadata, a.created_at, a.ip_address,
+                  u.email AS user_email, u.name AS user_name
+           FROM audit_logs a
+           LEFT JOIN users u ON a.actor_user_id = u.id
+           ORDER BY a.created_at DESC
+           LIMIT 12`
+        ),
+        db.query(
+          `SELECT id, full_name, document_number, nationality, reason, risk_level, listed_by, source, created_at
+           FROM watchlists
+           WHERE is_active = TRUE AND (expires_at IS NULL OR expires_at > NOW())
+           ORDER BY created_at DESC
+           LIMIT 6`
+        ),
+        db.query('SELECT COUNT(*) AS c FROM users'),
+        db.query('SELECT COUNT(*) AS c FROM document_screenings'),
+        db.query("SELECT COUNT(*) AS c FROM review_cases WHERE queue_status IN ('OPEN', 'CLAIMED')"),
+        db.query('SELECT COUNT(*) AS c FROM watchlists WHERE is_active = TRUE AND (expires_at IS NULL OR expires_at > NOW())'),
+      ]);
 
       res.status(200).json({
         success: true,
@@ -315,6 +327,12 @@ export class AdminController {
           recentScreenings: recentScreenings || [],
           recentAudits: recentAudits || [],
           topWatchlists: topWatchlists || [],
+          counts: {
+            totalUsers: Number(userRows[0]?.c || 0),
+            totalScreenings: Number(scrRows[0]?.c || 0),
+            reviewQueueSize: Number(reviewRows[0]?.c || 0),
+            totalActiveWatchlists: Number(watchRows[0]?.c || 0),
+          },
         },
       });
     } catch (error) {

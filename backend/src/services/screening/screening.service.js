@@ -119,7 +119,7 @@ export class ScreeningService {
       recommendations.push('Refuse identity clearance: Critical security risk, document mismatch, format failure, or tampering detected.');
       recommendations.push('Immediate escalation to Border Fraud & Forensic Enforcement Unit.');
       if (hasWatchlistHit) {
-        recommendations.push('INTERPOL / SLTD Watchlist active hit: Detain travel document for secondary inspection.');
+        recommendations.push('Local Watchlist active hit: Detain travel document for secondary inspection.');
       }
       if (hasDocTypeMismatch) {
         recommendations.push('Document Type Mismatch: Submitted document does not conform to required category.');

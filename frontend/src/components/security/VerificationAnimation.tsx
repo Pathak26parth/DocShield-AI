@@ -47,7 +47,7 @@ export const VerificationAnimation: React.FC<VerificationAnimationProps> = ({
             {score}% Trust
           </span>
         </div>
-        <div className="text-[10px] font-mono text-[var(--text-2)]">Merkle Proof: 0x9f4a...8c21 (Immutable)</div>
+        <div className="text-[10px] font-mono text-[var(--text-2)]">Append-Only Audit Entry Recorded</div>
       </div>
     </motion.div>
   );

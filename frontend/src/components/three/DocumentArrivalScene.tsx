@@ -105,7 +105,7 @@ export const SAMPLE_DOCUMENTS: Record<string, DocumentInfo> = {
         location: 'Line 118 · TLS Certificate Store',
         severity: 'critical',
         pos: [0.2, -0.35, 0.03],
-        remediatedText: '[HSM_BOUND_KEY_HANDLE]',
+        remediatedText: '[KEY_VAULT_REFERENCE]',
       },
     ],
   },
@@ -425,7 +425,7 @@ const DocumentSheetMesh: React.FC<{
           );
         })}
 
-      {/* 3D Cryptographic Merkle Seal Stamp (Appears when Secured) */}
+      {/* 3D Verification Seal Stamp (Appears when Secured) */}
       {phase === 'secured' && (
         <group position={[0.45, -0.75, 0.03]}>
           <mesh>

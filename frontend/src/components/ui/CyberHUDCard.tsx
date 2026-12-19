@@ -84,7 +84,7 @@ export const CyberHUDCard: React.FC<CyberHUDCardProps> = ({
       {/* 3. Live Mouse XY Coordinate Telemetry */}
       {showTelemetry && isHovered && (
         <div className="absolute top-3 right-3 z-30 font-mono text-[9px] text-[var(--accent)] bg-[var(--surface-raised)]/90 px-2 py-0.5 rounded border border-[var(--border-accent)] tracking-wider">
-          X:{coords.x} Y:{coords.y} // TEE
+          X:{coords.x} Y:{coords.y} // SCAN
         </div>
       )}
 

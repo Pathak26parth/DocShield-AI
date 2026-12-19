@@ -1,851 +1,597 @@
 // src/pages/Admin/MissionCommand.tsx
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  ShieldAlert,
-  ShieldCheck,
   Activity,
-  Server,
-  Cpu,
-  Database,
   Users,
-  Building2,
   FileCheck,
   AlertTriangle,
-  Lock,
-  Unlock,
-  Radio,
-  Eye,
   Sliders,
   RefreshCw,
   Clock,
-  Sparkles,
-  Zap,
   CheckCircle2,
-  XCircle,
-  Search,
-  Key,
-  Layers,
-  BarChart3,
-  Globe,
-  Terminal,
-  ChevronRight,
-  ExternalLink,
+  ClipboardCheck,
+  FileText,
+  Server,
+  ShieldAlert,
 } from 'lucide-react';
-import { Button, Badge, Card, CountUp, cn, SectionHeader, Reveal } from '../../components/ui';
+import { Button, Badge, Card, cn } from '../../components/ui';
 import { DocShieldLogo } from '../../components/common/DocShieldLogo';
 import { useAuth } from '../../hooks/useAuth';
-import { adminApi, SystemTelemetry, AdminOverview } from '../../lib/api/admin.api';
-import { userApi } from '../../lib/api/user.api';
-import { organizationApi } from '../../lib/api/organization.api';
-import { watchlistApi } from '../../lib/api/watchlist.api';
-import { auditApi } from '../../lib/api/audit.api';
-import { User, Organization, WatchlistEntry, AuditLog } from '../../types';
-import { formatDateTime, formatTime, formatDate } from '../../lib/date';
+import {
+  adminApi,
+  SystemTelemetry,
+  AdminOverview,
+  EffectivePolicies,
+} from '../../lib/api/admin.api';
+import { formatDateTime } from '../../lib/date';
+import { UsersManagementPanel } from './Users';
+import { ReviewQueuePanel } from './ReviewQueue';
+import { WatchlistManagementPanel } from './Watchlist';
+import { AuditTrailPanel } from './AuditTrail';
+import { SystemStatusPanel } from './SystemStatus';
+
+type AdminTabId =
+  | 'overview'
+  | 'users'
+  | 'review'
+  | 'watchlists'
+  | 'audit'
+  | 'policies'
+  | 'status';
+
+interface TabConfig {
+  id: AdminTabId;
+  label: string;
+  permission: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const ADMIN_TABS: TabConfig[] = [
+  { id: 'overview', label: 'Overview', permission: 'admin:overview', icon: Activity },
+  { id: 'users', label: 'Users and Roles', permission: 'users:read', icon: Users },
+  { id: 'review', label: 'Review Queue', permission: 'review_queue:read', icon: ClipboardCheck },
+  { id: 'watchlists', label: 'Watchlist', permission: 'watchlist:read', icon: ShieldAlert },
+  { id: 'audit', label: 'Audit Trail', permission: 'audit_logs:read', icon: FileText },
+  { id: 'policies', label: 'Policies', permission: 'policies:read', icon: Sliders },
+  { id: 'status', label: 'System Status', permission: 'system_status:read', icon: Server },
+];
 
 export const MissionCommandPage: React.FC = () => {
-  const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'orgs' | 'watchlists' | 'audit' | 'policies'>('overview');
+  const { user, hasPermission } = useAuth();
+
+  const visibleTabs = useMemo(
+    () => ADMIN_TABS.filter((tab) => hasPermission(tab.permission)),
+    [hasPermission]
+  );
+
+  const [activeTab, setActiveTab] = useState<AdminTabId>(() => visibleTabs[0]?.id || 'overview');
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [policies, setPolicies] = useState<EffectivePolicies | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
+  const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
 
-  // Management State Data
-  const [usersList, setUsersList] = useState<User[]>([]);
-  const [orgsList, setOrgsList] = useState<Organization[]>([]);
-  const [watchlistItems, setWatchlistItems] = useState<WatchlistEntry[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-
-  // Policy Settings State
-  const [faceThreshold, setFaceThreshold] = useState(0.45);
+  // Editable policy form state synced from GET /admin/policies
+  const [faceThreshold, setFaceThreshold] = useState<number>(0.45);
   const [livenessStrictness, setLivenessStrictness] = useState<'STANDARD' | 'STRICT'>('STRICT');
-  const [tamperingSensitivity, setTamperingSensitivity] = useState(40);
-  const [sessionTimeout, setSessionTimeout] = useState(30);
-  const [policySaved, setPolicySaved] = useState(false);
+  const [tamperingSensitivity, setTamperingSensitivity] = useState<number>(40);
+  const [sessionTimeout, setSessionTimeout] = useState<number>(30);
+  const [policySaving, setPolicySaving] = useState(false);
+  const [policyFeedback, setPolicyFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Fetch live telemetry & overview
-  const fetchTelemetry = async () => {
+  const canReadOverview = hasPermission('admin:overview');
+  const canReadStatus = hasPermission('system_status:read');
+  const canReadPolicies = hasPermission('policies:read');
+  const canUpdatePolicies = hasPermission('policies:update');
+
+  // Keep activeTab valid for the signed-in role
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, activeTab]);
+
+  const syncPolicyForm = useCallback((effective: EffectivePolicies) => {
+    setFaceThreshold(Number(effective.face_match_threshold.value));
+    setLivenessStrictness(effective.liveness_strictness.value);
+    setTamperingSensitivity(Number(effective.tampering_sensitivity.value));
+    setSessionTimeout(Number(effective.session_inactivity_timeout.value));
+  }, []);
+
+  const fetchDashboardData = useCallback(async () => {
     try {
       setRefreshing(true);
-      const [telRes, overRes] = await Promise.all([
-        adminApi.getTelemetry().catch(() => null),
-        adminApi.getOverview().catch(() => null),
+      const [telRes, overRes, polRes] = await Promise.all([
+        canReadStatus ? adminApi.getTelemetry().catch(() => null) : Promise.resolve(null),
+        canReadOverview ? adminApi.getOverview().catch(() => null) : Promise.resolve(null),
+        canReadPolicies ? adminApi.getPolicies().catch(() => null) : Promise.resolve(null),
       ]);
       if (telRes) setTelemetry(telRes);
       if (overRes) setOverview(overRes);
+      if (polRes) {
+        setPolicies(polRes);
+        syncPolicyForm(polRes);
+      }
       setLastRefreshed(new Date());
-    } catch (err) {
-      console.error('Failed to fetch admin telemetry:', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
+  }, [canReadOverview, canReadPolicies, canReadStatus, syncPolicyForm]);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  const handleSavePolicies = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canUpdatePolicies) return;
+    try {
+      setPolicySaving(true);
+      setPolicyFeedback(null);
+      const updated = await adminApi.updatePolicies({
+        face_match_threshold: faceThreshold,
+        liveness_strictness: livenessStrictness,
+        tampering_sensitivity: tamperingSensitivity,
+        session_inactivity_timeout: sessionTimeout,
+      });
+      setPolicies(updated);
+      syncPolicyForm(updated);
+      setPolicyFeedback({
+        type: 'success',
+        message: 'Policies saved, persisted to database, audited, and active for new requests.',
+      });
+    } catch (err: any) {
+      setPolicyFeedback({
+        type: 'error',
+        message: err?.message || 'Failed to update policies',
+      });
+    } finally {
+      setPolicySaving(false);
+    }
   };
 
-  // Fetch tab-specific data when tab changes
-  useEffect(() => {
-    if (activeTab === 'users') {
-      userApi.listUsers().then((res) => {
-        if (res.success && res.data) setUsersList(res.data);
-      }).catch(() => {});
-    } else if (activeTab === 'orgs') {
-      organizationApi.getMyOrganizations().then((orgs) => {
-        if (Array.isArray(orgs)) setOrgsList(orgs);
-      }).catch(() => {});
-    } else if (activeTab === 'watchlists') {
-      watchlistApi.listWatchlists().then((res) => {
-        if (res.data) setWatchlistItems(res.data);
-      }).catch(() => {});
-    } else if (activeTab === 'audit') {
-      auditApi.listAuditLogs().then((res) => {
-        if (res.success && res.data) setAuditLogs(res.data);
-      }).catch(() => {});
-    }
-  }, [activeTab]);
+  const overviewCounts = {
+    totalUsers: overview?.counts?.totalUsers ?? telemetry?.metrics.totalUsers ?? null,
+    totalScreenings: overview?.counts?.totalScreenings ?? telemetry?.metrics.totalScreenings ?? null,
+    reviewQueueSize: overview?.counts?.reviewQueueSize ?? telemetry?.metrics.reviewQueueSize ?? null,
+    totalActiveWatchlists:
+      overview?.counts?.totalActiveWatchlists ?? telemetry?.metrics.totalActiveWatchlists ?? null,
+  };
 
-  useEffect(() => {
-    fetchTelemetry();
-    const interval = setInterval(fetchTelemetry, 10000); // 10s auto-refresh
-    return () => clearInterval(interval);
-  }, []);
+  const formatCount = (value: number | null | undefined) =>
+    value === null || value === undefined ? 'unavailable' : value.toLocaleString();
 
-  const handleSavePolicies = () => {
-    setPolicySaved(true);
-    setTimeout(() => setPolicySaved(false), 3000);
+  const renderPolicyMeta = (entry?: EffectivePolicies['face_match_threshold'] | EffectivePolicies['liveness_strictness'] | EffectivePolicies['tampering_sensitivity'] | EffectivePolicies['session_inactivity_timeout']) => {
+    if (!entry) return 'Loading policy metadata...';
+    const editor = entry.updatedByName || entry.updatedByEmail || 'Default config';
+    const when = entry.updatedAt ? formatDateTime(entry.updatedAt) : 'Not customized yet';
+    return `Effective: ${entry.value} (${entry.source}) • Last updated by ${editor} • ${when}`;
   };
 
   return (
-    <div className="min-h-screen pt-14 pb-20 bg-transparent">
-      {/* Top Background Cyber Grid Glow */}
-      <div className="pointer-events-none fixed inset-0 z-0 opacity-20 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(0,184,169,0.3),rgba(255,255,255,0))]" />
-
-      <Reveal className="max-w-7xl mx-auto px-4 sm:px-6 py-8 relative z-10">
-        {/* Super Admin Command Header */}
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 mb-8 border-b border-[var(--border)] pb-6">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="px-2.5 py-0.5 rounded-md bg-[var(--accent)] text-[#05070A] text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(0,184,169,0.35)] animate-pulse">
-                <ShieldAlert className="w-3.5 h-3.5" />
-                DEFCON 1 // ROOT MISSION CONTROL
-              </span>
-              <Badge variant="safe" size="sm" dot>
-                ENCLAVE ACTIVE
+    <div className="min-h-screen bg-[var(--bg-void)] text-[var(--text-1)] pb-20 relative">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 relative z-10">
+        {/* Header Bar */}
+        <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-6 border-b border-[var(--border-hairline)]">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/40 flex items-center justify-center">
+                <DocShieldLogo size={18} />
+              </div>
+              <Badge variant="neutral" size="sm" className="font-mono">
+                ADMINISTRATION CONSOLE
               </Badge>
-              <Badge variant="accent" size="sm">
-                TEE ISOLATED (SGX)
+              <Badge variant="neutral" size="sm" className="font-mono">
+                SINGLE-ORGANIZATION DEPLOYMENT
               </Badge>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold font-mono tracking-tight text-[var(--text-1)] flex items-center gap-3">
-              <DocShieldLogo size={32} animated glow />
-              <span>DocShield AI // Super Administrator Console</span>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              DocShield Operations Console
             </h1>
-            <p className="text-xs text-[var(--text-2)] font-mono mt-1 max-w-2xl leading-relaxed">
-              Global multi-tenant mission command, real-time cyber telemetry, hardware enclave monitoring, user RBAC matrix, and biometric threshold policy governance.
+            <p className="text-xs sm:text-sm text-[var(--text-3)]">
+              Role-scoped review queue, user governance, local watchlist management, append-only audit trail, enforced thresholds, and live system diagnostics.
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="text-right hidden sm:block">
-              <span className="text-[10px] text-[var(--text-3)] font-mono block">SYSTEM HEARTBEAT</span>
-              <span className="text-xs font-mono font-bold text-[var(--text-1)]">
-                {lastRefreshed.toLocaleTimeString()}
-              </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono">
+              <div className="text-[10px] text-[var(--text-3)]">OPERATOR</div>
+              <div className="text-white font-semibold">
+                {user?.email || 'Authenticated'} ({user?.roles?.join(', ') || 'role'})
+              </div>
             </div>
 
             <Button
+              variant="secondary"
               size="sm"
-              variant="outline"
-              onClick={fetchTelemetry}
-              loading={refreshing}
-              icon={<RefreshCw className={cn('w-3.5 h-3.5', refreshing && 'animate-spin')} />}
+              onClick={fetchDashboardData}
+              disabled={refreshing}
+              className="gap-2 font-mono text-xs"
             >
-              Sync Telemetry
-            </Button>
-
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => setActiveTab('policies')}
-              icon={<Sliders className="w-3.5 h-3.5" />}
-            >
-              Enforce Policies
+              <RefreshCw className={cn('w-3.5 h-3.5', refreshing && 'animate-spin')} />
+              Refresh
             </Button>
           </div>
-        </div>
+        </header>
 
-        {/* 1. Live Infrastructure & Threat Telemetry Summary Banner */}
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mb-8">
-          <Card className="p-3.5 border-[var(--border-accent)] bg-[var(--surface-raised)] relative overflow-hidden">
-            <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-3)] mb-1">
-              <span>ACTIVE TENANTS</span>
-              <Building2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-[var(--text-1)]">
-              <CountUp value={telemetry?.metrics.totalOrganizations || 1} />
-            </div>
-            <span className="text-[9px] text-[var(--safe)] font-mono">100% Isolated</span>
-          </Card>
+        {/* Navigation Tabs */}
+        <nav
+          aria-label="Admin console sections"
+          className="flex items-center gap-1.5 py-4 border-b border-[var(--border-hairline)] overflow-x-auto no-scrollbar"
+        >
+          {visibleTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-mono font-semibold whitespace-nowrap transition-colors border',
+                  isActive
+                    ? 'bg-[var(--accent)]/15 text-[var(--accent)] border-[var(--accent)]/40'
+                    : 'text-[var(--text-3)] border-transparent hover:text-white hover:bg-white/5'
+                )}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-          <Card className="p-3.5 border-[var(--border-accent)] bg-[var(--surface-raised)] relative overflow-hidden">
-            <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-3)] mb-1">
-              <span>TOTAL USERS</span>
-              <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-[var(--text-1)]">
-              <CountUp value={telemetry?.metrics.totalUsers || 2} />
-            </div>
-            <span className="text-[9px] text-[var(--text-3)] font-mono">RBAC Governed</span>
-          </Card>
+        {/* Tab Body */}
+        <main className="mt-6">
+          {visibleTabs.length === 0 ? (
+            <Card className="p-8 text-center text-sm text-[var(--text-3)]">
+              Your account does not hold permissions for administrative sections.
+            </Card>
+          ) : null}
 
-          <Card className="p-3.5 border-[var(--border-accent)] bg-[var(--surface-raised)] relative overflow-hidden">
-            <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-3)] mb-1">
-              <span>DOCUMENTS</span>
-              <FileCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-[var(--text-1)]">
-              <CountUp value={telemetry?.metrics.totalDocuments || 0} />
-            </div>
-            <span className="text-[9px] text-[var(--text-3)] font-mono">AES-256 Encrypted</span>
-          </Card>
+          {activeTab === 'overview' && canReadOverview && (
+            <div className="space-y-6">
+              {/* 4 Plain Real Count Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
+                    <span>Users</span>
+                    <Users className="w-4 h-4 text-sky-400" />
+                  </div>
+                  <div className="mt-2 text-3xl font-bold font-mono text-white">
+                    {loading && overviewCounts.totalUsers === null ? 'Loading...' : formatCount(overviewCounts.totalUsers)}
+                  </div>
+                  <div className="mt-1 text-xs text-[var(--text-3)]">Registered accounts in organization</div>
+                </Card>
 
-          <Card className="p-3.5 border-[var(--border-accent)] bg-[var(--surface-raised)] relative overflow-hidden">
-            <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-3)] mb-1">
-              <span>FRAUD CATCHES</span>
-              <AlertTriangle className="w-3.5 h-3.5 text-[var(--threat)]" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-[var(--threat)]">
-              <CountUp value={telemetry?.metrics.totalFraudCatches || 0} />
-            </div>
-            <span className="text-[9px] text-[var(--threat)] font-mono">Interdicted</span>
-          </Card>
+                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
+                    <span>Scans</span>
+                    <FileCheck className="w-4 h-4 text-emerald-400" />
+                  </div>
+                  <div className="mt-2 text-3xl font-bold font-mono text-white">
+                    {loading && overviewCounts.totalScreenings === null ? 'Loading...' : formatCount(overviewCounts.totalScreenings)}
+                  </div>
+                  <div className="mt-1 text-xs text-[var(--text-3)]">Completed document screening records</div>
+                </Card>
 
-          <Card className="p-3.5 border-[var(--border-accent)] bg-[var(--surface-raised)] relative overflow-hidden">
-            <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-3)] mb-1">
-              <span>WATCHLIST REDS</span>
-              <ShieldAlert className="w-3.5 h-3.5 text-[var(--warning)]" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-[var(--warning)]">
-              <CountUp value={telemetry?.metrics.totalActiveWatchlists || 3} />
-            </div>
-            <span className="text-[9px] text-[var(--warning)] font-mono">SLTD Matched</span>
-          </Card>
+                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
+                    <span>Review Queue</span>
+                    <ClipboardCheck className="w-4 h-4 text-amber-400" />
+                  </div>
+                  <div className="mt-2 text-3xl font-bold font-mono text-white">
+                    {loading && overviewCounts.reviewQueueSize === null ? 'Loading...' : formatCount(overviewCounts.reviewQueueSize)}
+                  </div>
+                  <div className="mt-1 text-xs text-[var(--text-3)]">Open &amp; claimed cases awaiting resolution</div>
+                </Card>
 
-          <Card className="p-3.5 border-[var(--border-accent)] bg-[var(--surface-raised)] relative overflow-hidden">
-            <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-3)] mb-1">
-              <span>FACE MATCH PASS</span>
-              <Zap className="w-3.5 h-3.5 text-[var(--safe)]" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-[var(--safe)]">
-              <CountUp value={telemetry?.metrics.biometricSuccessRatePercent || 96} />%
-            </div>
-            <span className="text-[9px] text-[var(--safe)] font-mono">ArcFace 512-d</span>
-          </Card>
-        </div>
-
-        {/* 2. Interactive Navigation Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-6 border-b border-[var(--border)] scrollbar-none font-mono">
-          <button
-            onClick={() => setActiveTab('overview')}
-            className={cn(
-              'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 border',
-              activeTab === 'overview'
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#05070A] shadow-[0_0_15px_rgba(0,184,169,0.3)]'
-                : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-2)] hover:text-[var(--text-1)]'
-            )}
-          >
-            <Activity className="w-4 h-4" />
-            Infrastructure & Radar
-          </button>
-
-          <button
-            onClick={() => setActiveTab('users')}
-            className={cn(
-              'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 border',
-              activeTab === 'users'
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#05070A] shadow-[0_0_15px_rgba(0,184,169,0.3)]'
-                : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-2)] hover:text-[var(--text-1)]'
-            )}
-          >
-            <Users className="w-4 h-4" />
-            User RBAC Matrix
-          </button>
-
-          <button
-            onClick={() => setActiveTab('orgs')}
-            className={cn(
-              'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 border',
-              activeTab === 'orgs'
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#05070A] shadow-[0_0_15px_rgba(0,184,169,0.3)]'
-                : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-2)] hover:text-[var(--text-1)]'
-            )}
-          >
-            <Building2 className="w-4 h-4" />
-            Multi-Tenant Orgs
-          </button>
-
-          <button
-            onClick={() => setActiveTab('watchlists')}
-            className={cn(
-              'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 border',
-              activeTab === 'watchlists'
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#05070A] shadow-[0_0_15px_rgba(0,184,169,0.3)]'
-                : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-2)] hover:text-[var(--text-1)]'
-            )}
-          >
-            <ShieldAlert className="w-4 h-4" />
-            Border Watchlists
-          </button>
-
-          <button
-            onClick={() => setActiveTab('audit')}
-            className={cn(
-              'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 border',
-              activeTab === 'audit'
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#05070A] shadow-[0_0_15px_rgba(0,184,169,0.3)]'
-                : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-2)] hover:text-[var(--text-1)]'
-            )}
-          >
-            <Clock className="w-4 h-4" />
-            Master Audit Trail
-          </button>
-
-          <button
-            onClick={() => setActiveTab('policies')}
-            className={cn(
-              'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 flex-shrink-0 border',
-              activeTab === 'policies'
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#05070A] shadow-[0_0_15px_rgba(0,184,169,0.3)]'
-                : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-2)] hover:text-[var(--text-1)]'
-            )}
-          >
-            <Sliders className="w-4 h-4" />
-            Biometric Policies
-          </button>
-        </div>
-
-        {/* 3. Tab Contents */}
-        <AnimatePresence mode="wait">
-          {/* TAB 1: OVERVIEW & CYBER RADAR */}
-          {activeTab === 'overview' && (
-            <motion.div
-              key="overview"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="space-y-6"
-            >
-              <div className="grid lg:grid-cols-12 gap-6">
-                {/* Left 7 Cols: Live Threat Radar & AI Model Clusters */}
-                <div className="lg:col-span-7 space-y-6">
-                  {/* Cyber Threat Radar */}
-                  <Card className="p-6 border-[var(--border-accent)] bg-[var(--surface)] relative overflow-hidden">
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="flex items-center gap-2">
-                        <Radio className="w-4 h-4 text-[var(--accent)] animate-pulse" />
-                        <h3 className="text-sm font-bold font-mono text-[var(--text-1)] uppercase tracking-wider">
-                          Border Checkpoint Threat Radar
-                        </h3>
-                      </div>
-                      <Badge variant="safe" size="sm">
-                        360° LIVE SWEEP
-                      </Badge>
-                    </div>
-
-                    <div className="relative aspect-video w-full rounded-2xl bg-black/60 border border-[var(--border)] flex items-center justify-center overflow-hidden">
-                      {/* Radar concentric circles */}
-                      <div className="absolute h-64 w-64 rounded-full border border-[var(--accent)]/20" />
-                      <div className="absolute h-48 w-48 rounded-full border border-[var(--accent)]/30" />
-                      <div className="absolute h-32 w-32 rounded-full border border-[var(--accent)]/40" />
-                      <div className="absolute h-16 w-16 rounded-full border border-[var(--accent)]/50" />
-
-                      {/* Crosshairs */}
-                      <div className="absolute inset-x-0 top-1/2 h-[1px] bg-[var(--accent)]/20" />
-                      <div className="absolute inset-y-0 left-1/2 w-[1px] bg-[var(--accent)]/20" />
-
-                      {/* Rotating Sweep Beam */}
-                      <motion.div
-                        className="absolute h-72 w-72 origin-center rounded-full pointer-events-none"
-                        style={{
-                          background: 'conic-gradient(from 0deg, rgba(0, 184, 169, 0.45) 0deg, transparent 65deg, transparent 360deg)',
-                        }}
-                        animate={{ rotate: 360 }}
-                        transition={{ repeat: Infinity, duration: 4, ease: 'linear' }}
-                      />
-
-                      {/* Simulated Threat Blips */}
-                      <motion.div
-                        className="absolute top-1/3 left-1/3 w-3 h-3 rounded-full bg-[var(--threat)] shadow-[0_0_10px_#EF4444]"
-                        animate={{ scale: [1, 1.6, 1], opacity: [0.6, 1, 0.6] }}
-                        transition={{ repeat: Infinity, duration: 1.8 }}
-                      >
-                        <span className="absolute -top-5 -left-8 text-[9px] font-mono text-[var(--threat)] bg-black/80 px-1 rounded border border-[var(--threat)]/40">
-                          RED NOTICE
-                        </span>
-                      </motion.div>
-
-                      <motion.div
-                        className="absolute bottom-1/3 right-1/4 w-2.5 h-2.5 rounded-full bg-[var(--safe)] shadow-[0_0_8px_#22C55E]"
-                        animate={{ scale: [1, 1.4, 1], opacity: [0.7, 1, 0.7] }}
-                        transition={{ repeat: Infinity, duration: 2.2 }}
-                      >
-                        <span className="absolute -bottom-5 -left-6 text-[9px] font-mono text-[var(--safe)] bg-black/80 px-1 rounded border border-[var(--safe)]/40">
-                          CLEARED
-                        </span>
-                      </motion.div>
-
-                      <div className="absolute bottom-3 left-4 text-[10px] font-mono text-[var(--text-3)]">
-                        COORDINATES: LAT 51.5074° N, LON 0.1278° W // TEE MEMORY: 0 BYTES LEAKED
-                      </div>
-                    </div>
-                  </Card>
-
-                  {/* AI Inference Cluster Status */}
-                  <Card className="p-6 border-[var(--border)] bg-[var(--surface)]">
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="flex items-center gap-2">
-                        <Zap className="w-4 h-4 text-[var(--accent)]" />
-                        <h3 className="text-sm font-bold font-mono text-[var(--text-1)] uppercase tracking-wider">
-                          AI Biometric & Neural Inference Nodes
-                        </h3>
-                      </div>
-                      <Badge variant="accent" size="sm">
-                        4 Operational Clusters
-                      </Badge>
-                    </div>
-
-                    <div className="space-y-3">
-                      {(telemetry?.aiClusters || [
-                        { name: 'InsightFace ArcFace 512-d Biometrics', status: 'OPERATIONAL', avgLatencyMs: 14.2, throughputFps: 42.8 },
-                        { name: 'MediaPipe 478 3D Landmark Liveness', status: 'OPERATIONAL', avgLatencyMs: 8.5, throughputFps: 60.0 },
-                        { name: 'Multi-Spectral Tampering CNN', status: 'OPERATIONAL', avgLatencyMs: 18.0, throughputFps: 35.0 },
-                        { name: 'TrOCR + ICAO Doc 9303 MRZ Automata', status: 'OPERATIONAL', avgLatencyMs: 4.1, throughputFps: 120.0 },
-                      ]).map((cluster, i) => (
-                        <div
-                          key={i}
-                          className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] flex items-center justify-between flex-wrap gap-2 text-xs font-mono"
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <span className="w-2 h-2 rounded-full bg-[var(--safe)] animate-ping" />
-                            <div>
-                              <span className="font-bold text-[var(--text-1)] block">{cluster.name}</span>
-                              <span className="text-[10px] text-[var(--text-3)]">Latency: {cluster.avgLatencyMs}ms | Throughput: {cluster.throughputFps} FPS</span>
-                            </div>
-                          </div>
-                          <Badge variant="safe" size="sm">
-                            {cluster.status}
-                          </Badge>
-                        </div>
-                      ))}
-                    </div>
-                  </Card>
-                </div>
-
-                {/* Right 5 Cols: Hardware Enclave & Real-Time Security Stream */}
-                <div className="lg:col-span-5 space-y-6">
-                  {/* Hardware Enclave TEE Card */}
-                  <Card className="p-6 border-[var(--border-accent)] bg-[var(--surface)]">
-                    <div className="flex items-center gap-2 mb-3">
-                      <Lock className="w-4 h-4 text-[var(--accent)]" />
-                      <h3 className="text-sm font-bold font-mono text-[var(--text-1)] uppercase tracking-wider">
-                        Hardware TEE Enclave Security
-                      </h3>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-[var(--surface-raised)] border border-[var(--border-accent)] space-y-2.5 text-xs font-mono mb-4">
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-3)]">Enclave Sandbox:</span>
-                        <span className="text-[var(--safe)] font-bold">Intel SGX / AMD SEV-SNP</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-3)]">Encryption Cipher:</span>
-                        <span className="text-[var(--text-1)] font-bold">AES-256-GCM + SHA-256</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-3)]">CPU Allocation:</span>
-                        <span className="text-[var(--text-1)] font-bold">{telemetry?.system?.cpu.cores || 8} Cores Allocated</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-3)]">RAM Isolation:</span>
-                        <span className="text-[var(--text-1)] font-bold">{telemetry?.system?.memory.usedMB || 240} MB / {telemetry?.system?.memory.totalMB || 16384} MB ({telemetry?.system?.memory.usagePercent || 35}%)</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-3)]">Compliance Level:</span>
-                        <span className="text-[var(--accent)] font-bold">FIPS 140-3 Level 3</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-[10px] text-[var(--safe)] font-mono">
-                      <ShieldCheck className="w-4 h-4 flex-shrink-0" />
-                      Zero-plaintext persistent leaks enabled across all tenant enclaves.
-                    </div>
-                  </Card>
-
-                  {/* Real-time Security Stream */}
-                  <Card className="p-6 border-[var(--border)] bg-[var(--surface)]">
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="flex items-center gap-2">
-                        <Terminal className="w-4 h-4 text-[var(--accent)]" />
-                        <h3 className="text-sm font-bold font-mono text-[var(--text-1)] uppercase tracking-wider">
-                          Live Security Event Stream
-                        </h3>
-                      </div>
-                      <Badge variant="neutral" size="sm">
-                        Live Ticker
-                      </Badge>
-                    </div>
-
-                    <div data-lenis-prevent className="space-y-2.5 max-h-72 overflow-y-auto pr-1 custom-scrollbar">
-                      {(overview?.recentAudits || []).slice(0, 5).map((log, i) => (
-                        <div
-                          key={i}
-                          className="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] text-xs font-mono"
-                        >
-                          <div className="flex items-center justify-between text-xs font-mono text-[var(--text-2)] mb-1">
-                            <span className="text-[var(--accent)] font-bold">{log.action}</span>
-                            <span className="text-[var(--text-1)] font-medium bg-[var(--surface)] px-1.5 py-0.5 rounded border border-[var(--border)]">{formatTime(log.created_at)}</span>
-                          </div>
-                          <p className="text-[11px] text-[var(--text-2)] truncate">{log.description}</p>
-                          <span className="text-[9px] text-[var(--text-3)] block mt-1">By: {log.user_email || 'System Super Admin'}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </Card>
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {/* TAB 2: USER RBAC MATRIX */}
-          {activeTab === 'users' && (
-            <motion.div
-              key="users"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold font-mono text-[var(--text-1)]">User RBAC & Role Governance</h3>
-                  <p className="text-xs text-[var(--text-3)] font-mono">Assign system security roles and manage border officer clearance levels.</p>
-                </div>
-                <Link to="/admin/users">
-                  <Button size="sm" variant="outline" icon={<ExternalLink className="w-3.5 h-3.5" />}>
-                    Open Full User Manager
-                  </Button>
-                </Link>
+                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
+                    <span>Watchlist Entries</span>
+                    <AlertTriangle className="w-4 h-4 text-rose-400" />
+                  </div>
+                  <div className="mt-2 text-3xl font-bold font-mono text-white">
+                    {loading && overviewCounts.totalActiveWatchlists === null
+                      ? 'Loading...'
+                      : formatCount(overviewCounts.totalActiveWatchlists)}
+                  </div>
+                  <div className="mt-1 text-xs text-[var(--text-3)]">Active non-expired local watchlist records</div>
+                </Card>
               </div>
 
-              <Card className="overflow-hidden border-[var(--border)]">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs font-mono">
-                    <thead className="bg-[var(--surface-raised)] border-b border-[var(--border)] text-[var(--text-3)] uppercase text-[10px]">
-                      <tr>
-                        <th className="p-3">User</th>
-                        <th className="p-3">Email</th>
-                        <th className="p-3">Current Role</th>
-                        <th className="p-3">Status</th>
-                        <th className="p-3">Created</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border)]">
-                      {usersList.map((u) => (
-                        <tr key={u.id} className="hover:bg-[var(--surface-raised)]/50 transition-colors">
-                          <td className="p-3 font-bold text-[var(--text-1)]">{u.name}</td>
-                          <td className="p-3 text-[var(--text-2)]">{u.email}</td>
-                          <td className="p-3">
-                            <Badge
-                              variant={u.roles?.includes('super_admin') ? 'accent' : 'neutral'}
-                              size="sm"
-                            >
-                              {u.roles?.[0] || 'viewer'}
-                            </Badge>
-                          </td>
-                          <td className="p-3">
-                            <Badge variant={u.status === 'ACTIVE' ? 'safe' : 'threat'} size="sm" dot>
-                              {u.status}
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-xs font-mono text-[var(--text-2)]">{formatDate(u.createdAt || (u as any).created_at)}</td>
+              {/* Recent Screenings + Recent Activity */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <Card className="lg:col-span-7 p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-sm font-semibold text-white">Recent Screening Verdicts</h2>
+                    <span className="text-[11px] font-mono text-[var(--text-3)]">
+                      {lastRefreshed ? `Updated ${lastRefreshed.toLocaleTimeString()}` : ''}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-[var(--border-hairline)] text-[var(--text-3)] font-mono">
+                          <th className="py-2 pr-3">Document</th>
+                          <th className="py-2 pr-3">Type</th>
+                          <th className="py-2 pr-3">Verdict</th>
+                          <th className="py-2 pr-3">Risk</th>
+                          <th className="py-2">Time</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-            </motion.div>
-          )}
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-hairline)]/50 font-mono">
+                        {(overview?.recentScreenings || []).length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-6 text-center text-[var(--text-3)]">
+                              No screening records found.
+                            </td>
+                          </tr>
+                        ) : (
+                          overview!.recentScreenings.map((item) => (
+                            <tr key={item.id} className="hover:bg-white/5">
+                              <td className="py-2.5 pr-3 text-white font-sans truncate max-w-[180px]">
+                                {item.document_name || item.document_id}
+                              </td>
+                              <td className="py-2.5 pr-3 text-[var(--text-3)]">{item.document_type || 'N/A'}</td>
+                              <td className="py-2.5 pr-3">
+                                <Badge
+                                  variant={
+                                    item.verdict === 'APPROVED' || item.verdict === 'VERIFIED'
+                                      ? 'safe'
+                                      : item.verdict === 'REJECTED'
+                                        ? 'threat'
+                                        : 'warning'
+                                  }
+                                  size="sm"
+                                >
+                                  {item.verdict}
+                                </Badge>
+                              </td>
+                              <td className="py-2.5 pr-3 text-white">{item.overall_risk_score}</td>
+                              <td className="py-2.5 text-[var(--text-3)]">
+                                {formatDateTime(item.created_at)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
 
-          {/* TAB 3: MULTI-TENANT ORGS */}
-          {activeTab === 'orgs' && (
-            <motion.div
-              key="orgs"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold font-mono text-[var(--text-1)]">Multi-Tenant Agency Clusters</h3>
-                  <p className="text-xs text-[var(--text-3)] font-mono">Isolated border screening tenant domains and storage enclaves.</p>
-                </div>
-                <Link to="/admin/organization">
-                  <Button size="sm" variant="outline" icon={<ExternalLink className="w-3.5 h-3.5" />}>
-                    Organization Setup
-                  </Button>
-                </Link>
-              </div>
-
-              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {orgsList.map((org) => (
-                  <Card key={org.id} className="p-4 border-[var(--border)] space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-sm font-mono text-[var(--text-1)]">{org.name}</span>
-                      <Badge variant="safe" size="sm">ACTIVE</Badge>
-                    </div>
-                    <div className="text-xs font-mono text-[var(--text-3)] space-y-1">
-                      <div>Slug: <span className="text-[var(--text-1)]">{org.slug}</span></div>
-                      <div>ID: <span className="text-[var(--text-2)]">{org.id.substring(0, 16)}...</span></div>
-                    </div>
-                    <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between text-[11px] font-mono text-[var(--accent)]">
-                      <span>AES-256 Key Locked</span>
-                      <ShieldCheck className="w-4 h-4" />
-                    </div>
-                  </Card>
-                ))}
-              </div>
-            </motion.div>
-          )}
-
-          {/* TAB 4: BORDER WATCHLISTS */}
-          {activeTab === 'watchlists' && (
-            <motion.div
-              key="watchlists"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold font-mono text-[var(--text-1)]">Global Watchlist & Fugitive Database</h3>
-                  <p className="text-xs text-[var(--text-3)] font-mono">Interpol Red Notices and stolen biometric passport records.</p>
-                </div>
-                <Link to="/admin/watchlist">
-                  <Button size="sm" variant="outline" icon={<ExternalLink className="w-3.5 h-3.5" />}>
-                    Manage Watchlist Records
-                  </Button>
-                </Link>
-              </div>
-
-              <div className="grid md:grid-cols-2 gap-4">
-                {(watchlistItems.length > 0 ? watchlistItems : overview?.topWatchlists || []).map((w: any) => (
-                  <Card key={w.id} className="p-4 border-[var(--threat)]/30 bg-[var(--threat)]/5 space-y-2 font-mono text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-sm text-[var(--text-1)]">
-                        {w.full_name || [w.first_name, w.last_name].filter(Boolean).join(' ') || 'Unnamed Subject'}
-                      </span>
-                      <Badge variant="threat" size="sm">RED NOTICE ({w.risk_level || w.risk_severity || 'HIGH'})</Badge>
-                    </div>
-                    <div className="text-[var(--text-2)]">Doc Number: <span className="font-bold text-[var(--accent)]">{w.document_number || 'N/A'}</span></div>
-                    <div className="text-[var(--threat)] font-semibold">Reason: {w.reason}</div>
-                  </Card>
-                ))}
-              </div>
-            </motion.div>
-          )}
-
-          {/* TAB 5: MASTER AUDIT TRAIL */}
-          {activeTab === 'audit' && (
-            <motion.div
-              key="audit"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold font-mono text-[var(--text-1)]">Master Cryptographic Audit Ledger</h3>
-                  <p className="text-xs text-[var(--text-3)] font-mono">Immutable audit records verified with SHA-256 HMAC integrity signatures.</p>
-                </div>
-                <Link to="/admin/audit-trail">
-                  <Button size="sm" variant="outline" icon={<ExternalLink className="w-3.5 h-3.5" />}>
-                    View Complete Audit Trail
-                  </Button>
-                </Link>
-              </div>
-
-              <Card className="overflow-hidden border-[var(--border)] font-mono text-xs">
-                <div className="p-3 bg-[var(--surface-raised)] border-b border-[var(--border)] text-[10px] text-[var(--text-3)] uppercase font-bold">
-                  Recent Security Events
-                </div>
-                <div data-lenis-prevent className="divide-y divide-[var(--border)] max-h-96 overflow-y-auto custom-scrollbar">
-                  {(auditLogs.length > 0 ? auditLogs : overview?.recentAudits || []).map((a: any) => (
-                    <div key={a.id} className="p-3 flex items-center justify-between gap-4">
-                      <div>
-                        <span className="font-bold text-[var(--accent)]">{a.action}</span>
-                        <p className="text-[11px] text-[var(--text-2)] mt-0.5">{a.description}</p>
+                <Card className="lg:col-span-5 p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
+                  <h2 className="text-sm font-semibold text-white mb-4">Recent Audit Activity</h2>
+                  <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                    {(overview?.recentAudits || []).length === 0 ? (
+                      <div className="py-6 text-center text-xs text-[var(--text-3)] font-mono">
+                        No audit events recorded.
                       </div>
-                      <div className="text-right text-xs font-mono text-[var(--text-2)] flex-shrink-0">
-                        <div className="font-semibold text-[var(--text-1)]">{formatDateTime(a.created_at)}</div>
-                        <div className="text-[10px] text-[var(--text-3)]">IP: {a.ip_address || '127.0.0.1'}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            </motion.div>
+                    ) : (
+                      overview!.recentAudits.map((log) => (
+                        <div
+                          key={log.id}
+                          className="p-3 rounded-lg bg-[var(--bg-void)]/60 border border-[var(--border-hairline)]/60 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-semibold text-[var(--accent)]">
+                              {log.action}
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--text-3)]">
+                              {formatDateTime(log.created_at)}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[var(--text-2)] font-mono truncate">
+                            {log.user_email || log.user_name || 'System'} • {log.resource_type}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </Card>
+              </div>
+            </div>
           )}
 
-          {/* TAB 6: BIOMETRIC & SECURITY POLICIES */}
-          {activeTab === 'policies' && (
-            <motion.div
-              key="policies"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="space-y-6 max-w-3xl"
-            >
-              <div>
-                <h3 className="text-base font-bold font-mono text-[var(--text-1)]">Global Security & Biometric Policy Controls</h3>
-                <p className="text-xs text-[var(--text-3)] font-mono">Configure decision boundaries, active liveness tolerance, and security enforcement thresholds.</p>
+          {activeTab === 'users' && hasPermission('users:read') && (
+            <UsersManagementPanel embedded />
+          )}
+
+          {activeTab === 'review' && hasPermission('review_queue:read') && (
+            <ReviewQueuePanel />
+          )}
+
+          {activeTab === 'watchlists' && hasPermission('watchlist:read') && (
+            <WatchlistManagementPanel embedded />
+          )}
+
+          {activeTab === 'audit' && hasPermission('audit_logs:read') && (
+            <AuditTrailPanel embedded />
+          )}
+
+          {activeTab === 'policies' && canReadPolicies && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Security &amp; Verification Policies</h2>
+                  <p className="text-xs text-[var(--text-3)]">
+                    Database overrides within validated ranges immediately enforced across face verification, tampering forensics, liveness, and session inactivity checks.
+                  </p>
+                </div>
+                {policies?.livenessConfig && (
+                  <Badge variant="neutral" size="sm" className="font-mono self-start sm:self-auto">
+                    Liveness Profile: {policies.livenessConfig.label}
+                  </Badge>
+                )}
               </div>
 
-              <Card className="p-6 border-[var(--border-accent)] bg-[var(--surface)] space-y-6 font-mono text-xs">
-                {/* Policy 1: ArcFace Match Threshold */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-sm text-[var(--text-1)] block">1. 1:1 ArcFace Biometric Threshold</span>
-                      <span className="text-[11px] text-[var(--text-3)]">Cosine similarity score required to grant an identity match.</span>
-                    </div>
-                    <span className="font-bold text-base text-[var(--accent)]">{(faceThreshold * 100).toFixed(0)}% ({faceThreshold})</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.30"
-                    max="0.75"
-                    step="0.05"
-                    value={faceThreshold}
-                    onChange={(e) => setFaceThreshold(parseFloat(e.target.value))}
-                    className="w-full accent-[var(--accent)] cursor-pointer"
-                  />
-                  <div className="flex justify-between text-[10px] text-[var(--text-3)]">
-                    <span>Lenient (0.30)</span>
-                    <span>Standard Recommended (0.45)</span>
-                    <span>High Security (0.75)</span>
-                  </div>
+              {policyFeedback && (
+                <div
+                  className={cn(
+                    'px-4 py-3 rounded-lg border text-xs font-mono flex items-center gap-2',
+                    policyFeedback.type === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                  )}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{policyFeedback.message}</span>
                 </div>
+              )}
 
-                {/* Policy 2: Active Liveness Strictness */}
-                <div className="pt-4 border-t border-[var(--border)] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-sm text-[var(--text-1)] block">2. Active Liveness Challenge Strictness</span>
-                      <span className="text-[11px] text-[var(--text-3)]">3D head rotation angle and landmark movement tolerance.</span>
+              <form onSubmit={handleSavePolicies}>
+                <Card className="p-6 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {/* Face Match Threshold */}
+                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="policy-face-threshold" className="text-xs font-mono font-bold text-white uppercase">
+                          Face Match Cosine Threshold
+                        </label>
+                        <Badge variant="neutral" size="sm" className="font-mono">
+                          {faceThreshold.toFixed(2)}
+                        </Badge>
+                      </div>
+                      <input
+                        id="policy-face-threshold"
+                        type="range"
+                        min={policies?.face_match_threshold.min ?? 0.3}
+                        max={policies?.face_match_threshold.max ?? 0.75}
+                        step={policies?.face_match_threshold.step ?? 0.01}
+                        value={faceThreshold}
+                        disabled={!canUpdatePolicies}
+                        onChange={(e) => setFaceThreshold(parseFloat(e.target.value))}
+                        className="w-full accent-[var(--accent)]"
+                      />
+                      <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
+                        <span>Range: {policies?.face_match_threshold.min ?? 0.30} – {policies?.face_match_threshold.max ?? 0.75}</span>
+                        <span>Default: {policies?.face_match_threshold.defaultValue ?? 0.45}</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--text-3)] font-mono">
+                        {renderPolicyMeta(policies?.face_match_threshold)}
+                      </div>
                     </div>
-                    <Badge variant="safe" size="sm">
-                      {livenessStrictness}
-                    </Badge>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      onClick={() => setLivenessStrictness('STANDARD')}
-                      className={cn(
-                        'p-3 rounded-xl border text-left transition-all',
-                        livenessStrictness === 'STANDARD'
-                          ? 'border-[var(--accent)] bg-[var(--accent-muted)] font-bold text-[var(--text-1)]'
-                          : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
-                      )}
-                    >
-                      <span className="block text-xs font-bold text-[var(--text-1)]">Standard (3-Point)</span>
-                      <span className="text-[10px] text-[var(--text-3)]">Center face + horizontal head turn</span>
-                    </button>
-                    <button
-                      onClick={() => setLivenessStrictness('STRICT')}
-                      className={cn(
-                        'p-3 rounded-xl border text-left transition-all',
-                        livenessStrictness === 'STRICT'
-                          ? 'border-[var(--accent)] bg-[var(--accent-muted)] font-bold text-[var(--text-1)]'
-                          : 'border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text-3)]'
-                      )}
-                    >
-                      <span className="block text-xs font-bold text-[var(--text-1)]">Strict High-Assurance</span>
-                      <span className="text-[10px] text-[var(--text-3)]">478 3D mesh points + yaw/pitch tracking</span>
-                    </button>
-                  </div>
-                </div>
 
-                {/* Policy 3: Tampering Anomaly Sensitivity */}
-                <div className="pt-4 border-t border-[var(--border)] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-sm text-[var(--text-1)] block">3. Multi-Spectral Tampering Sensitivity</span>
-                      <span className="text-[11px] text-[var(--text-3)]">Maximum alteration score before triggering automated border rejection.</span>
+                    {/* Liveness Strictness */}
+                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
+                      <div className="text-xs font-mono font-bold text-white uppercase">
+                        Liveness Challenge Strictness
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {(['STANDARD', 'STRICT'] as const).map((level) => (
+                          <button
+                            key={level}
+                            type="button"
+                            disabled={!canUpdatePolicies}
+                            onClick={() => setLivenessStrictness(level)}
+                            className={cn(
+                              'py-2.5 px-3 rounded-lg border text-xs font-mono font-semibold transition-colors',
+                              livenessStrictness === level
+                                ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent)]'
+                                : 'border-[var(--border-hairline)] text-[var(--text-3)] hover:text-white'
+                            )}
+                          >
+                            {level}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-3)] font-mono">
+                        {policies?.livenessConfig
+                          ? `Timeout ${(policies.livenessConfig.challengeTimeoutMs / 1000).toFixed(0)}s • Min pass score ${policies.livenessConfig.minLivenessPassScore}`
+                          : 'STANDARD or STRICT challenge enforcement'}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-3)] font-mono">
+                        {renderPolicyMeta(policies?.liveness_strictness)}
+                      </div>
                     </div>
-                    <span className="font-bold text-base text-[var(--threat)]">{tamperingSensitivity} pts</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="20"
-                    max="60"
-                    step="5"
-                    value={tamperingSensitivity}
-                    onChange={(e) => setTamperingSensitivity(parseInt(e.target.value))}
-                    className="w-full accent-[var(--threat)] cursor-pointer"
-                  />
-                </div>
 
-                {/* Policy 4: Officer Session Lockout */}
-                <div className="pt-4 border-t border-[var(--border)] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-sm text-[var(--text-1)] block">4. Security Session Inactivity Lockout</span>
-                      <span className="text-[11px] text-[var(--text-3)]">Automatic token invalidation and enclave unmounting on idle.</span>
+                    {/* Tampering Sensitivity */}
+                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="policy-tampering" className="text-xs font-mono font-bold text-white uppercase">
+                          Tampering Suspicion Cutoff
+                        </label>
+                        <Badge variant="neutral" size="sm" className="font-mono">
+                          {tamperingSensitivity}%
+                        </Badge>
+                      </div>
+                      <input
+                        id="policy-tampering"
+                        type="range"
+                        min={policies?.tampering_sensitivity.min ?? 20}
+                        max={policies?.tampering_sensitivity.max ?? 60}
+                        step={policies?.tampering_sensitivity.step ?? 1}
+                        value={tamperingSensitivity}
+                        disabled={!canUpdatePolicies}
+                        onChange={(e) => setTamperingSensitivity(parseInt(e.target.value, 10))}
+                        className="w-full accent-[var(--accent)]"
+                      />
+                      <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
+                        <span>Range: {policies?.tampering_sensitivity.min ?? 20}% – {policies?.tampering_sensitivity.max ?? 60}%</span>
+                        <span>Default: {policies?.tampering_sensitivity.defaultValue ?? 40}%</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--text-3)] font-mono">
+                        {renderPolicyMeta(policies?.tampering_sensitivity)}
+                      </div>
                     </div>
-                    <span className="font-bold text-base text-[var(--text-1)]">{sessionTimeout} mins</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="10"
-                    max="60"
-                    step="5"
-                    value={sessionTimeout}
-                    onChange={(e) => setSessionTimeout(parseInt(e.target.value))}
-                    className="w-full accent-[var(--accent)] cursor-pointer"
-                  />
-                </div>
 
-                {/* Action Button */}
-                <div className="pt-4 border-t border-[var(--border)] flex items-center justify-between">
-                  <span className="text-[10px] text-[var(--text-3)]">Changes take effect immediately across all active tenant enclaves.</span>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={handleSavePolicies}
-                    icon={policySaved ? <CheckCircle2 className="w-4 h-4" /> : <SaveIcon className="w-4 h-4" />}
-                  >
-                    {policySaved ? 'Policies Synchronized!' : 'Save & Enforce Policies'}
-                  </Button>
-                </div>
-              </Card>
-            </motion.div>
+                    {/* Session Inactivity Timeout */}
+                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="policy-session-timeout" className="text-xs font-mono font-bold text-white uppercase">
+                          Session Inactivity Timeout (Minutes)
+                        </label>
+                        <Clock className="w-4 h-4 text-[var(--accent)]" />
+                      </div>
+                      <input
+                        id="policy-session-timeout"
+                        type="number"
+                        min={policies?.session_inactivity_timeout.min ?? 5}
+                        max={policies?.session_inactivity_timeout.max ?? 120}
+                        step={policies?.session_inactivity_timeout.step ?? 1}
+                        value={sessionTimeout}
+                        disabled={!canUpdatePolicies}
+                        onChange={(e) => setSessionTimeout(parseInt(e.target.value, 10) || 5)}
+                        className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm font-mono text-white"
+                      />
+                      <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
+                        <span>Range: {policies?.session_inactivity_timeout.min ?? 5} – {policies?.session_inactivity_timeout.max ?? 120} min</span>
+                        <span>Default: {policies?.session_inactivity_timeout.defaultValue ?? 30} min</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--text-3)] font-mono">
+                        {renderPolicyMeta(policies?.session_inactivity_timeout)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-6 pt-4 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-[var(--text-3)] font-mono">
+                      Every save records old &amp; new values in the append-only audit log and invalidates the policy cache.
+                    </div>
+                    {canUpdatePolicies && (
+                      <Button type="submit" variant="primary" size="md" disabled={policySaving}>
+                        {policySaving ? 'Saving & Enforcing...' : 'Save & Enforce Policies'}
+                      </Button>
+                    )}
+                  </div>
+                </Card>
+              </form>
+            </div>
           )}
-        </AnimatePresence>
-      </Reveal>
+
+          {activeTab === 'status' && canReadStatus && (
+            <SystemStatusPanel
+              telemetry={telemetry}
+              loading={loading || refreshing}
+              onRefresh={fetchDashboardData}
+            />
+          )}
+        </main>
+      </div>
     </div>
   );
 };
-
-const SaveIcon: React.FC<{ className?: string }> = ({ className }) => (
-  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
-  </svg>
-);
 
 export default MissionCommandPage;

@@ -151,8 +151,15 @@ export interface AdminOverview {
     reason: string;
     risk_level: string;
     listed_by?: string;
+    source?: string;
     created_at: string;
   }>;
+  counts?: {
+    totalUsers: number;
+    totalScreenings: number;
+    reviewQueueSize: number;
+    totalActiveWatchlists: number;
+  };
 }
 
 export const adminApi = {

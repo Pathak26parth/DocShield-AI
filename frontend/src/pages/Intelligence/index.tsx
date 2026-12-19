@@ -32,12 +32,12 @@ const P8_SECURITY_ENGINES: SecurityEngine[] = [
   {
     id: 'mod-2',
     name: 'Module 2: Validation & Watchlists',
-    category: 'Interpol SLTD & Checksums',
+    category: 'ICAO Checksums & Local Watchlist',
     status: 'Active',
     accuracy: '100%',
     color: 'var(--safe)',
-    description: 'Calculates ICAO 9303 check digit consistency, 6-month international travel validity, and matches Interpol SLTD alert database.',
-    parameters: 'Interpol SLTD · Stolen Passport Registry',
+    description: 'Calculates ICAO 9303 check digit consistency, document validity rules, and matches local watchlist entries (external registry adapters on Roadmap).',
+    parameters: 'Local Watchlist · Mock Registry Interface',
     latency: '0.8ms',
   },
   {
@@ -145,7 +145,7 @@ export const IntelligencePage: React.FC = () => {
               <div className="p-4 rounded-xl bg-[var(--surface-raised)] border border-[var(--border)] mb-6 text-xs font-mono space-y-2">
                 <span className="text-[10px] uppercase font-bold text-[var(--text-3)] block">Functional Directives:</span>
                 <p className="text-[var(--text-2)] font-sans leading-relaxed">
-                  {selectedEngine.description} Executes within Hardware-Isolated TEE memory space with zero plaintext persistent leaks.
+                  {selectedEngine.description}
                 </p>
               </div>
 

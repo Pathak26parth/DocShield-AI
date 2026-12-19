@@ -252,7 +252,7 @@ export const HeroScanner: React.FC<{ className?: string }> = ({ className = '' }
                     CONFIDENTIAL // NDA
                   </div>
                   <div className="text-[8px] font-mono text-[var(--text-3)] mt-0.5">
-                    DOC-SEC-09471 · TEE BUFFER
+                    DOC-SEC-09471 · TLS STREAM
                   </div>
                 </div>
               </div>
@@ -262,7 +262,7 @@ export const HeroScanner: React.FC<{ className?: string }> = ({ className = '' }
                   <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
                   <path d="M7 11V7a5 5 0 0110 0v4" />
                 </svg>
-                <span>ENCLAVE</span>
+                <span>ENCRYPTED</span>
               </div>
             </div>
 
@@ -474,7 +474,7 @@ export const HeroScanner: React.FC<{ className?: string }> = ({ className = '' }
               2.4 MB · SECURE ANALYSIS
             </div>
             <div className="text-[7.5px] font-mono text-[var(--accent)] leading-tight mt-0.5">
-              TEE: Intel SGX / AWS Nitro
+              Runtime: AI Screening Pipeline
             </div>
           </div>
         </div>
