@@ -95,33 +95,77 @@ export class UserRepository {
     return result.affectedRows > 0;
   }
 
-  async list(page = 1, limit = 10, search = null) {
+  async list(page = 1, limit = 10, search = null, filters = {}) {
     const offset = (page - 1) * limit;
-    let whereClause = '';
+    const conditions = [];
     const params = [];
 
     if (search && search.trim() !== '') {
-      whereClause = 'WHERE name LIKE ? OR email LIKE ?';
+      conditions.push('(u.name LIKE ? OR u.email LIKE ?)');
       const term = `%${search.trim()}%`;
       params.push(term, term);
     }
 
-    const countSql = `SELECT COUNT(*) AS count FROM users ${whereClause};`;
+    if (filters.status) {
+      conditions.push('u.status = ?');
+      params.push(filters.status);
+    }
+
+    if (filters.role) {
+      conditions.push(
+        `EXISTS (
+           SELECT 1 FROM user_roles ur
+           INNER JOIN roles r ON ur.role_id = r.id
+           WHERE ur.user_id = u.id AND r.slug = ?
+         )`
+      );
+      params.push(filters.role);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const countSql = `SELECT COUNT(*) AS count FROM users u ${whereClause};`;
     const countRow = await db.queryOne(countSql, params);
     const total = countRow ? countRow.count : 0;
 
     const listSql = `
-      SELECT id, name, email, password_hash, avatar_url, status, email_verified,
-             last_login_at, created_at, updated_at
-      FROM users
+      SELECT u.id, u.name, u.email, u.password_hash, u.avatar_url, u.status, u.email_verified,
+             u.last_login_at, u.created_at, u.updated_at
+      FROM users u
       ${whereClause}
-      ORDER BY created_at DESC
+      ORDER BY u.created_at DESC
       LIMIT ? OFFSET ?;
     `;
     const listParams = [...params, limit, offset];
     const users = await db.query(listSql, listParams);
 
     return { users, total };
+  }
+
+  async listRoles() {
+    return db.query('SELECT id, name, slug, description, is_system FROM roles ORDER BY is_system DESC, name ASC;');
+  }
+
+  async findRoleBySlug(slug) {
+    return db.queryOne('SELECT id, name, slug, description, is_system FROM roles WHERE slug = ?;', [slug]);
+  }
+
+  async countActiveAdmins(excludeUserId = null) {
+    const params = [];
+    let excludeSql = '';
+    if (excludeUserId) {
+      excludeSql = 'AND u.id <> ?';
+      params.push(excludeUserId);
+    }
+    const row = await db.queryOne(
+      `SELECT COUNT(DISTINCT u.id) AS count
+       FROM users u
+       INNER JOIN user_roles ur ON ur.user_id = u.id
+       INNER JOIN roles r ON ur.role_id = r.id
+       WHERE r.slug = 'super_admin' AND u.status = 'ACTIVE' ${excludeSql};`,
+      params
+    );
+    return Number(row?.count || 0);
   }
 
   async getUserRolesAndPermissions(userId) {
@@ -187,6 +231,30 @@ export class UserRepository {
         [userId, row.id]
       );
     }
+  }
+
+  async replaceRolesBySlug(userId, roleSlugs = []) {
+    if (!userId || !Array.isArray(roleSlugs) || roleSlugs.length === 0) return [];
+    const placeholders = roleSlugs.map(() => '?').join(',');
+    const roleRows = await db.query(
+      `SELECT id, slug FROM roles WHERE slug IN (${placeholders});`,
+      roleSlugs
+    );
+    if (roleRows.length === 0) return [];
+
+    await db.execute('DELETE FROM user_roles WHERE user_id = ?;', [userId]);
+    for (const row of roleRows) {
+      await db.execute(
+        'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
+        [userId, row.id]
+      );
+    }
+    // Keep organization membership primary role synchronized
+    await db.execute(
+      'UPDATE organization_members SET role_id = ? WHERE user_id = ?;',
+      [roleRows[0].id, userId]
+    );
+    return roleRows.map((r) => r.slug);
   }
 }
 

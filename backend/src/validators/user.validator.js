@@ -26,4 +26,10 @@ export const updateUserAdminSchema = z.object({
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED', 'PENDING_VERIFICATION']).optional(),
   emailVerified: z.boolean().optional(),
   avatarUrl: z.string().url().nullable().optional(),
+  roles: z.array(z.string().min(1)).min(1).optional(),
+});
+
+export const inviteUserAdminSchema = z.object({
+  email: z.string().email('Please provide a valid email address'),
+  role: z.string().min(1, 'Role is required'),
 });

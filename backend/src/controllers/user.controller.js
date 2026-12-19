@@ -40,9 +40,34 @@ export class UserController {
       const page = parseInt(req.query.page, 10) || 1;
       const limit = parseInt(req.query.limit, 10) || 10;
       const search = req.query.search;
+      const filters = {
+        status: req.query.status || undefined,
+        role: req.query.role || undefined,
+      };
 
-      const { users, total } = await userService.listUsers(page, limit, search);
+      const { users, total } = await userService.listUsers(page, limit, search, filters);
       ResponseUtil.sendPaginated(res, users, total, page, limit);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listRoles = async (req, res, next) => {
+    try {
+      const roles = await userService.listRoles();
+      ResponseUtil.sendSuccess(res, { roles });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  inviteUser = async (req, res, next) => {
+    try {
+      const data = await userService.inviteUserByAdmin(req.body, req.user.userId, {
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      ResponseUtil.sendSuccess(res, data, 'Invitation created successfully', 201);
     } catch (error) {
       next(error);
     }
@@ -59,7 +84,10 @@ export class UserController {
 
   createUser = async (req, res, next) => {
     try {
-      const user = await userService.createUserByAdmin(req.body, req.user.userId);
+      const user = await userService.createUserByAdmin(req.body, req.user.userId, {
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
       ResponseUtil.sendSuccess(res, { user }, 'User created successfully', 201);
     } catch (error) {
       next(error);
@@ -68,8 +96,23 @@ export class UserController {
 
   updateUser = async (req, res, next) => {
     try {
-      const user = await userService.updateUserByAdmin(req.params.id, req.body, req.user.userId);
+      const user = await userService.updateUserByAdmin(req.params.id, req.body, req.user.userId, {
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
       ResponseUtil.sendSuccess(res, { user }, 'User updated successfully');
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  revokeSessions = async (req, res, next) => {
+    try {
+      await userService.revokeUserSessions(req.params.id, req.user.userId, {
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      ResponseUtil.sendSuccess(res, null, 'User sessions revoked');
     } catch (error) {
       next(error);
     }
@@ -77,7 +120,10 @@ export class UserController {
 
   deleteUser = async (req, res, next) => {
     try {
-      await userService.deleteUserByAdmin(req.params.id, req.user.userId);
+      await userService.deleteUserByAdmin(req.params.id, req.user.userId, {
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
       ResponseUtil.sendSuccess(res, null, 'User deleted successfully');
     } catch (error) {
       next(error);

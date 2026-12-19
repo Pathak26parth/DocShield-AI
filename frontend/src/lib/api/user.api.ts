@@ -22,7 +22,7 @@ export const userApi = {
   },
 
   // Admin APIs
-  listUsers: (params?: { page?: number; limit?: number; search?: string }) => {
+  listUsers: (params?: { page?: number; limit?: number; search?: string; status?: string; role?: string }) => {
     return apiClient<{
       success: boolean;
       data: User[];
@@ -48,13 +48,30 @@ export const userApi = {
     });
   },
 
+  inviteUser: (data: { email: string; role: string }) => {
+    return apiClient<{
+      success: boolean;
+      data: { invitation: any; invitationLink: string; role: string };
+      message: string;
+    }>('/users/invite', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
   updateUser: (
     id: string,
-    data: { name?: string; status?: UserStatus; emailVerified?: boolean; avatarUrl?: string | null }
+    data: { name?: string; status?: UserStatus; roles?: string[]; emailVerified?: boolean; avatarUrl?: string | null }
   ) => {
     return apiClient<{ success: boolean; data: { user: User }; message: string }>(`/users/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
+    });
+  },
+
+  revokeSessions: (id: string) => {
+    return apiClient<{ success: boolean; message: string }>(`/users/${id}/revoke-sessions`, {
+      method: 'POST',
     });
   },
 

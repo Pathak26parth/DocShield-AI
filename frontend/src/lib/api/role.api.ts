@@ -1,13 +1,15 @@
 // src/lib/api/role.api.ts
+import { apiClient } from './client';
 import { Role, Permission } from '../../types';
 
 export const roleApi = {
   listRoles: async () => {
-    return { success: true, data: { roles: [] as Role[] } };
+    return apiClient<{ success: boolean; data: { roles: Role[] } }>('/users/roles');
   },
 
   getRoles: async (): Promise<Role[]> => {
-    return [];
+    const res = await apiClient<{ success: boolean; data: { roles: Role[] } }>('/users/roles');
+    return res.data?.roles || [];
   },
 
   listPermissions: async () => {
@@ -18,8 +20,11 @@ export const roleApi = {
     return [];
   },
 
-  assignUserRoles: async (_userId: string, _roleIds: string[]) => {
-    return { success: true, message: 'Roles updated' };
+  assignUserRoles: async (userId: string, roleSlugs: string[]) => {
+    return apiClient(`/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ roles: roleSlugs }),
+    });
   },
 
   updateRolePermissions: async (_roleId: string, _permissionIds: string[]) => {

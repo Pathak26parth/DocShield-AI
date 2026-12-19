@@ -124,6 +124,15 @@ export class InvitationService {
         conn
       );
 
+      // Sync system user_roles with the invited role
+      if (invite.role_id) {
+        await conn.execute('DELETE FROM user_roles WHERE user_id = ?;', [userId]);
+        await conn.execute(
+          'INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?);',
+          [userId, invite.role_id]
+        );
+      }
+
       // 2. Mark Invitation Accepted
       await invitationRepository.markAccepted(invite.id, conn);
 
