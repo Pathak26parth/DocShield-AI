@@ -75,7 +75,7 @@ The [FastAPI application](AI/app.py) registers a field extractor and validator f
 
 ## Demo
 
-Use fictional identities and a disposable database. The screenshots illustrate an earlier build. Use live scan results for evaluation.
+Use fictional identities and a disposable database. The screenshots were captured from the current build on 2026-12-19 using fictional data. Use live scan results for evaluation.
 
 1. **Scanner** — Select a document type and upload a clear image. Check the name, number and dates against the original. For a passport, inspect the machine-readable zone (MRZ) and its check digits.
 2. **Analysis** — Compare the printed fields with the extracted values. Inspect any flagged regions alongside the original. A compression boundary can also come from scanning or re-saving.
@@ -88,7 +88,7 @@ Use fictional identities and a disposable database. The screenshots illustrate a
 
 ## Product gallery
 
-The images below are repository screenshots. They illustrate navigation and layout. Values, badges and labels in older screenshots are illustrative.
+The images below are repository screenshots captured from the current build on 2026-12-19. They illustrate navigation and layout using fictional demo records.
 
 ### Home
 
@@ -131,6 +131,18 @@ Select an artifact, inspect its version and open extraction, tampering, face, ri
 Compare the scope of the summary export with a single-document dossier.
 
 ![Reports](docs/screenshots/05_compliance_reports.png)
+
+### Admin overview
+
+Summarize organization users, completed scans, pending review cases, local watchlist entries and recent audit events.
+
+![Admin overview](docs/screenshots/09_admin_overview.png)
+
+### Review queue
+
+Filter flagged or inconclusive cases, claim or assign ownership and record mandatory supervisor decisions beside the system verdict.
+
+![Review queue](docs/screenshots/10_review_queue.png)
 
 ## Reading the evidence
 
