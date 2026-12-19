@@ -164,20 +164,10 @@ async function main() {
     await assertCleanPage(page, '03_3d_enclave_sandbox.png');
     await page.screenshot({ path: path.join(OUT_DIR, '03_3d_enclave_sandbox.png') });
 
-    // 5. Capture Scanner with a completed scan result
+    // 5. Capture Scanner page (clean two-column 1440x900 desktop layout)
     await page.goto(`${BASE_URL}/scanner`, { waitUntil: 'domcontentloaded' });
-    await settle(page, 1000);
-    await page.setInputFiles('input[type="file"]', SAMPLE_SCAN_FILE);
-    await page.waitForTimeout(400);
-    await page.click('button:has-text("Initiate")');
-    await page.waitForSelector('button:has-text("View in Vault")', { timeout: 30000 });
-    // Dismiss top inline banner if present so the verdict card & breakdown are unobstructed
-    const dismissBtn = page.locator('button:has-text("Dismiss")');
-    if (await dismissBtn.isVisible().catch(() => false)) {
-      await dismissBtn.click();
-    }
     await page.evaluate(() => window.scrollTo(0, 0));
-    await settle(page, 1200);
+    await settle(page, 1400);
     await assertCleanPage(page, '04_screening_dashboard.png');
     await page.screenshot({ path: path.join(OUT_DIR, '04_screening_dashboard.png') });
 
