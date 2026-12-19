@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { db } from '../src/database/db.js';
 import { decision, retainedReport, FaceVerificationService } from '../src/services/faceVerification/faceVerification.service.js';
 import { LivenessChallengeService, livenessChallengeService } from '../src/services/faceVerification/livenessChallenge.service.js';
 import { classifyScreeningVerdict } from '../src/services/tampering/tamperingOutcome.js';
@@ -191,4 +192,8 @@ test('minimal retention excludes both quality measurements and biometric scores'
   assert.equal(report.similarity, null);
   assert.equal(report.outcome, response.outcome);
   for (const key of ['doc_quality', 'live_quality', 'spoof_score']) assert.ok(!(key in report));
+});
+
+test.after(async () => {
+  await db.close();
 });
