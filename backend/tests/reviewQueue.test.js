@@ -117,12 +117,19 @@ describe('Step 3: Review Queue, Claim Conflicts, Mandatory Note & Verdict Preser
     assert.equal(audRes.status, 200);
 
     // Supervisor sees synced case, counts, and oldestWaitingCase
-    const supRes = await fetch(`${baseUrl}/admin/review-queue?status=OPEN`, {
+    const supRes = await fetch(`${baseUrl}/admin/review-queue?status=OPEN&assignee=unassigned&limit=100`, {
       headers: { Authorization: `Bearer ${supervisor1Token}`, 'x-organization-id': orgId },
     });
     assert.equal(supRes.status, 200);
     const body = await supRes.json();
-    const found = body.data.cases.find((c) => c.document_id === docId);
+    let found = body.data.cases.find((c) => c.document_id === docId);
+    for (let p = 2; !found && p <= (body.data.totalPages || 1); p++) {
+      const pageRes = await fetch(`${baseUrl}/admin/review-queue?status=OPEN&assignee=unassigned&limit=100&page=${p}`, {
+        headers: { Authorization: `Bearer ${supervisor1Token}`, 'x-organization-id': orgId },
+      });
+      const pageBody = await pageRes.json();
+      found = pageBody.data.cases.find((c) => c.document_id === docId);
+    }
     assert.ok(found, 'Expected fixture scan to appear in review queue');
     assert.equal(found.system_verdict, 'REVIEW_REQUIRED');
     assert.ok(body.data.counts.OPEN >= 1);
