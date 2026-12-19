@@ -1271,6 +1271,7 @@ export const ScannerPage: React.FC = () => {
                       const isNoiseName = (nameStr: string | null) => {
                         if (!nameStr) return true;
                         const u = nameStr.toUpperCase();
+                        const compact = u.replace(/[^A-Z0-9]/g, '');
                         return (
                           u.includes('SIGNATURE') ||
                           u.includes('HOLDER') ||
@@ -1278,6 +1279,11 @@ export const ScannerPage: React.FC = () => {
                           u.includes('LICENSE') ||
                           u.includes('GOVERNMENT') ||
                           u.includes('GUJARAT') ||
+                          compact.includes('UNIQUEIDENTIFICATIONAUTHORITYOFINDIA') ||
+                          compact.includes('UNIQUEIDENTIFICATIONAUTHORITYINDIA') ||
+                          compact.includes('IDENTIFICATIONAUTHORITYOFINDIA') ||
+                          compact.includes('GOVERNMENTOFINDIA') ||
+                          u.includes('UIDAI') ||
                           u.length < 3
                         );
                       };

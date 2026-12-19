@@ -383,6 +383,50 @@ def test_aadhaar_bilingual_dual_card_extraction():
     assert fields["pin_code"].value == "390014"
 
 
+def test_aadhaar_extractor_ignores_card_header_and_uses_address_column():
+    from document_detection.ocr.models import BoundingBox
+
+    def make_box(x, y, w, h):
+        return BoundingBox(points=[
+            [float(x), float(y)],
+            [float(x + w), float(y)],
+            [float(x + w), float(y + h)],
+            [float(x), float(y + h)],
+        ])
+
+    texts_with_boxes = [
+        ("Sample Person", make_box(100, 200, 140, 20)),
+        ("UniqueIdentification AuthorityofIndia", make_box(100, 285, 300, 20)),
+        ("DOB: 01/02/1990", make_box(100, 310, 160, 20)),
+        ("Address:", make_box(500, 100, 70, 20)),
+        ("8888 0000 0000", make_box(100, 110, 150, 25)),
+        ("S/O Sample Person, 101, Example Heights", make_box(500, 120, 280, 20)),
+        ("Near Example Park, West City,", make_box(500, 145, 280, 20)),
+        ("West City, PO: Central, DIST: West City,", make_box(500, 170, 300, 20)),
+        ("Example State - 110001", make_box(500, 195, 160, 20)),
+    ]
+    regions = [
+        TextRegion(text=text, bounding_box=box, confidence=0.96)
+        for text, box in texts_with_boxes
+    ]
+    ocr = OCRResult(
+        raw_text="\n".join(region.text for region in regions),
+        regions=regions,
+        confidence=0.96,
+        engine_used="paddleocr",
+    )
+
+    fields = NationalIDFieldExtractor().extract(ocr)
+
+    assert fields["name"].value == "Sample Person"
+    assert fields["address"].value == (
+        "S/O Sample Person, 101, Example Heights, Near Example Park, West City, "
+        "West City, PO: Central, DIST: West City, Example State - 110001"
+    )
+    assert "8888 0000 0000" not in fields["address"].value
+    assert fields["pin_code"].value == "110001"
+
+
 
 
 

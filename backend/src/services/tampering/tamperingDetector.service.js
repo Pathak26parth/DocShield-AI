@@ -41,6 +41,38 @@ const CATEGORY_MAP = {
   NOISE_INCONSISTENCY: TAMPERING_CATEGORIES.COMPRESSION_ANOMALY,
 };
 
+export function deduplicateIndicators(indicators) {
+  const seen = new Set();
+  return indicators.filter((indicator) => {
+    const box = indicator.boundingBox;
+    const boxIdentity = box
+      ? [
+          box.x ?? null,
+          box.y ?? null,
+          box.width ?? null,
+          box.height ?? null,
+          box.page ?? null,
+          box.target_x ?? null,
+          box.target_y ?? null,
+          box.target_width ?? null,
+          box.target_height ?? null,
+        ]
+      : null;
+    const identity = JSON.stringify([
+      indicator.category,
+      String(indicator.description || '').trim().replace(/\s+/g, ' ').toLowerCase(),
+      String(indicator.evidence || '').trim().replace(/\s+/g, ' ').toLowerCase(),
+      boxIdentity,
+    ]);
+
+    if (seen.has(identity)) {
+      return false;
+    }
+    seen.add(identity);
+    return true;
+  });
+}
+
 export class TamperingDetectorService {
   async _analyzeBuffer(fileBuffer, originalFilename, options = {}) {
     const mimeType = options.mimeType || (String(originalFilename).toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
@@ -251,12 +283,13 @@ export class TamperingDetectorService {
       });
     }
 
+    const uniqueIndicators = deduplicateIndicators(indicators);
     const analysisMetadata = {
       analyzedAt: new Date().toISOString(),
       durationMs: Date.now() - startTime,
       fileSize: version.file_size,
       mimeType: version.mime_type,
-      totalIndicators: indicators.length,
+      totalIndicators: uniqueIndicators.length,
       quality: forensicResult.quality,
       pdfInputClass: forensicResult.pdf_input_class || null,
       forensicReliability: forensicResult.forensic_reliability ?? null,
@@ -292,7 +325,7 @@ export class TamperingDetectorService {
     });
 
     // 6. Persist individual indicators
-    for (const ind of indicators) {
+    for (const ind of uniqueIndicators) {
       await tamperingRepository.createIndicator({
         tamperingAnalysisId: analysis.id,
         category: ind.category,
@@ -318,7 +351,7 @@ export class TamperingDetectorService {
         overallTamperingScore,
         hasTamperingDetected,
         riskLevel,
-        indicatorsCount: indicators.length,
+        indicatorsCount: uniqueIndicators.length,
       },
       ipAddress: reqMeta.ipAddress,
       userAgent: reqMeta.userAgent,

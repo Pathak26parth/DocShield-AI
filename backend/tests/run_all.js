@@ -15,6 +15,7 @@ const testFiles = [
   'tests/risk.test.js',
   'tests/screening.test.js',
   'tests/semanticTampering.test.js',
+  'tests/tamperingIndicators.test.js',
   'tests/tamperingOutcome.test.js',
   'tests/livenessChallenge.test.js',
   'tests/watchlist.test.js',

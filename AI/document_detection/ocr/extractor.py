@@ -1017,6 +1017,17 @@ class NationalIDFieldExtractor(BaseFieldExtractor):
             # Names do not contain digits
             if any(c.isdigit() for c in s_clean):
                 return False
+            compact_name = re.sub(r"[^A-Z]", "", s_clean.upper())
+            if any(
+                header in compact_name
+                for header in (
+                    "UNIQUEIDENTIFICATIONAUTHORITYOFINDIA",
+                    "UNIQUEIDENTIFICATIONAUTHORITYINDIA",
+                    "IDENTIFICATIONAUTHORITYOFINDIA",
+                    "GOVERNMENTOFINDIA",
+                )
+            ):
+                return False
             # Name must not be extremely short
             if len(s_clean) < 3:
                 return False
@@ -1193,20 +1204,52 @@ class NationalIDFieldExtractor(BaseFieldExtractor):
             addr_r = regions[addr_region_idx]
             ax, ay, aw, ah = get_coords(addr_r)
             addr_lines = []
-            
+
             # Check if address content starts on the same line after "Address:"
-            after_colon = re.sub(r"^ADDRESS\s*[:\-]?\s*", "", addr_r.text, flags=re.IGNORECASE).strip()
+            after_colon = re.sub(
+                r"^\s*ADDRESS\b\s*[:\-]?\s*",
+                "",
+                addr_r.text,
+                flags=re.IGNORECASE,
+            ).strip()
             if after_colon:
                 addr_lines.append(after_colon)
 
-            # Collect subsequent lines in the address column
-            for nxt_r in regions[addr_region_idx + 1:]:
+            # Keep rows from the address column; the two sides of an Aadhaar scan
+            # often contain text at the same vertical positions.
+            if addr_r.bounding_box and addr_r.bounding_box.points:
+                address_candidates = []
+                horizontal_tolerance = max(80.0, aw * 1.5)
+                for candidate in regions:
+                    if candidate is addr_r or candidate.page != addr_r.page:
+                        continue
+                    if not candidate.bounding_box or not candidate.bounding_box.points:
+                        continue
+
+                    cx, cy, cw, ch = get_coords(candidate)
+                    if cy + ch < ay:
+                        continue
+                    if (
+                        cx > ax + aw + horizontal_tolerance
+                        or cx + cw < ax - horizontal_tolerance
+                    ):
+                        continue
+                    address_candidates.append(candidate)
+
+                address_candidates.sort(key=lambda region: (get_y_coord(region), get_coords(region)[0]))
+            else:
+                address_candidates = regions[addr_region_idx + 1:]
+
+            for nxt_r in address_candidates:
                 nxt_text = nxt_r.text.strip()
                 nxt_upper = nxt_text.upper()
-                nx, ny, nw, nh = get_coords(nxt_r)
+                compact_text = re.sub(r"[^A-Z0-9]", "", nxt_upper)
 
                 # Stop if reaching barcode / VID / Helpline / Aadhaar 12-digit number / non-address boundaries
-                if any(w in nxt_upper for w in ["VID", "HELP@", "WWW.", "1947", "UNIQUE IDENTIFICATION"]):
+                if (
+                    any(w in nxt_upper for w in ["VID", "HELP@", "WWW.", "1947", "UNIQUE IDENTIFICATION"])
+                    or "UNIQUEIDENTIFICATION" in compact_text
+                ):
                     break
                 if self._AADHAAR_RE.search(nxt_text):
                     break
@@ -1228,7 +1271,7 @@ class NationalIDFieldExtractor(BaseFieldExtractor):
         # Fallback 1: Regex on raw OCR text
         if not addr_val:
             addr_match = re.search(
-                r"(?:Address|Address\s*:)\s*([\s\S]+?)(?=(?:\bVID\b|\b[2-9][0-9]{3}\s[0-9]{4}\s[0-9]{4}\b|\b1947\b|\bhelp@uidai|\bwww\.uidai|\Z))",
+                r"\bAddress\b\s*[:\-]?\s*([\s\S]+?)(?=(?:\bVID\b|\b[2-9][0-9]{3}\s[0-9]{4}\s[0-9]{4}\b|\b1947\b|\bhelp@uidai|\bwww\.uidai|\Z))",
                 raw,
                 re.IGNORECASE
             )
