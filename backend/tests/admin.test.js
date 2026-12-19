@@ -53,7 +53,7 @@ describe('Super Admin Mission Command & Telemetry API Tests', () => {
     setTimeout(() => process.exit(0), 50);
   });
 
-  test('1. GET /admin/telemetry - Super Admin should receive hardware enclave and OS telemetry', async () => {
+  test('1. GET /admin/telemetry - Super Admin should receive real DB, AI readiness, calibrations, stage latencies, and OS telemetry', async () => {
     const res = await fetch(`${baseUrl}/admin/telemetry`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
@@ -63,9 +63,19 @@ describe('Super Admin Mission Command & Telemetry API Tests', () => {
     assert.strictEqual(data.success, true);
     assert.ok(data.data.system.cpu.cores >= 1);
     assert.ok(data.data.system.memory.totalMB > 0);
-    assert.strictEqual(data.data.enclave.teeStatus, 'ACTIVE_HARDWARE_ISOLATED');
-    assert.ok(data.data.aiClusters.length >= 4);
+    assert.strictEqual(data.data.database.status, 'connected');
+    assert.strictEqual(typeof data.data.database.latencyMs, 'number');
+    assert.ok(['ready', 'not_ready', 'unavailable'].includes(data.data.aiService.status));
+    assert.ok(data.data.calibrations.liveness.version);
+    assert.ok(data.data.calibrations.risk.version);
+    assert.strictEqual(typeof data.data.stageLatencies.documentProcessing.count, 'number');
+    assert.strictEqual(typeof data.data.stageLatencies.tamperingForensics.count, 'number');
+    assert.strictEqual(typeof data.data.stageLatencies.faceVerification.count, 'number');
+    assert.strictEqual(typeof data.data.metrics.reviewQueueSize, 'number');
+    assert.ok(data.data.metrics.totalUsers >= 1);
     assert.ok(typeof data.data.metrics.totalOrganizations === 'number');
+    assert.strictEqual('enclave' in data.data, false);
+    assert.strictEqual('aiClusters' in data.data, false);
   });
 
   test('2. GET /admin/telemetry - Officer should be rejected with 403', async () => {
