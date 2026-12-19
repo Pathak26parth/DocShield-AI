@@ -9,7 +9,7 @@ import {
   Server,
 } from 'lucide-react';
 import { SystemTelemetry, StageLatencySummary } from '../../lib/api/admin.api';
-import { Badge, Button } from '../../components/ui';
+import { Badge, Button, Card } from '../../components/ui';
 
 interface SystemStatusPanelProps {
   telemetry: SystemTelemetry | null;
@@ -33,21 +33,21 @@ const StageLatencyRow: React.FC<{ label: string; summary?: StageLatencySummary }
   label,
   summary,
 }) => (
-  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-slate-900/60 border border-slate-800/80">
+  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
     <div>
-      <div className="text-sm font-medium text-white">{label}</div>
-      <div className="text-xs text-slate-400">
+      <div className="text-xs sm:text-sm font-semibold text-[var(--text-1)]">{label}</div>
+      <div className="text-[11px] font-mono text-[var(--text-3)] mt-0.5">
         Samples: {summary ? summary.count : 'unavailable'}
       </div>
     </div>
     <div className="flex items-center gap-4 text-xs font-mono">
-      <div>
-        <span className="text-slate-500 mr-1">p50</span>
-        <span className="text-slate-200">{formatDurationMs(summary?.p50Ms)}</span>
+      <div className="px-2.5 py-1 rounded-md bg-[var(--surface)] border border-[var(--border)]">
+        <span className="text-[var(--text-3)] mr-1.5">p50</span>
+        <span className="text-[var(--text-1)] font-semibold">{formatDurationMs(summary?.p50Ms)}</span>
       </div>
-      <div>
-        <span className="text-slate-500 mr-1">p95</span>
-        <span className="text-cyan-300">{formatDurationMs(summary?.p95Ms)}</span>
+      <div className="px-2.5 py-1 rounded-md bg-[var(--surface)] border border-[var(--border)]">
+        <span className="text-[var(--text-3)] mr-1.5">p95</span>
+        <span className="text-[var(--accent)] font-semibold">{formatDurationMs(summary?.p95Ms)}</span>
       </div>
     </div>
   </div>
@@ -60,17 +60,17 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
 }) => {
   if (!telemetry && loading) {
     return (
-      <div className="p-8 text-center text-sm text-slate-400 bg-slate-900/40 border border-slate-800 rounded-xl">
+      <Card className="p-10 text-center text-xs font-mono text-[var(--text-3)]">
         Probing database, FastAPI readiness, and stage latency telemetry...
-      </div>
+      </Card>
     );
   }
 
   if (!telemetry) {
     return (
-      <div className="p-8 text-center text-sm text-slate-400 bg-slate-900/40 border border-slate-800 rounded-xl">
+      <Card className="p-10 text-center text-xs font-mono text-[var(--text-3)]">
         Telemetry is currently unavailable.
-      </div>
+      </Card>
     );
   }
 
@@ -81,20 +81,19 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-white">Live System Status</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-lg font-semibold text-[var(--text-1)]">Live System Status</h2>
+          <p className="text-xs font-mono text-[var(--text-3)] mt-0.5">
             Last probed: {new Date(telemetry.timestamp).toLocaleString()} ({telemetry.latencyMs} ms total probe)
           </p>
         </div>
         {onRefresh && (
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             onClick={onRefresh}
             disabled={loading}
-            className="border-slate-700 text-slate-200 hover:bg-slate-800"
           >
-            <RefreshCw className={`w-4 h-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Re-probe
           </Button>
         )}
@@ -102,30 +101,27 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
 
       {/* Top health probes */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-2">
+        <Card className="p-5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Database className="w-4 h-4 text-emerald-400" />
+            <span className="text-[11px] font-mono font-semibold text-[var(--text-3)] uppercase tracking-wider flex items-center gap-1.5">
+              <Database className="w-4 h-4 text-[var(--safe)]" />
               MySQL Database
             </span>
-            <Badge
-              variant={dbConnected ? 'safe' : 'threat'}
-              size="sm"
-            >
+            <Badge variant={dbConnected ? 'safe' : 'threat'} size="sm" dot>
               {telemetry.database?.status || 'unavailable'}
             </Badge>
           </div>
-          <div className="text-xl font-semibold font-mono text-white">
+          <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-1)]">
             {formatDurationMs(telemetry.database?.latencyMs)}
           </div>
-          <div className="text-xs text-slate-500">Live SELECT 1 ping latency</div>
-        </div>
+          <div className="text-xs text-[var(--text-3)]">Live SELECT 1 ping latency</div>
+        </Card>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-2">
+        <Card className="p-5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Server className="w-4 h-4 text-cyan-400" />
-              FastAPI AI Engine (/ready)
+            <span className="text-[11px] font-mono font-semibold text-[var(--text-3)] uppercase tracking-wider flex items-center gap-1.5">
+              <Server className="w-4 h-4 text-[var(--accent)]" />
+              FastAPI AI (/ready)
             </span>
             <Badge
               variant={
@@ -136,40 +132,44 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
                     : 'threat'
               }
               size="sm"
+              dot
             >
               {aiStatus}
             </Badge>
           </div>
-          <div className="text-sm font-mono text-white truncate" title={telemetry.aiService?.url}>
+          <div className="text-sm font-mono font-semibold text-[var(--text-1)] truncate" title={telemetry.aiService?.url}>
             Version: {telemetry.aiService?.serviceVersion || 'unavailable'}
           </div>
-          <div className="text-xs text-slate-500 truncate">{telemetry.aiService?.url}</div>
-        </div>
+          <div className="text-xs font-mono text-[var(--text-3)] truncate">{telemetry.aiService?.url}</div>
+        </Card>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-2">
+        <Card className="p-5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Cpu className="w-4 h-4 text-indigo-400" />
-              Backend Host &amp; Runtime
+            <span className="text-[11px] font-mono font-semibold text-[var(--text-3)] uppercase tracking-wider flex items-center gap-1.5">
+              <Cpu className="w-4 h-4 text-[var(--info)]" />
+              Backend Runtime
             </span>
             <Badge variant="neutral" size="sm" className="font-mono">
               {telemetry.system.nodeVersion}
             </Badge>
           </div>
-          <div className="text-sm font-mono text-white">
-            {telemetry.system.cpu.cores} cores • {telemetry.system.memory.usagePercent !== null ? `${telemetry.system.memory.usagePercent}% RAM` : 'unavailable'}
+          <div className="text-sm font-mono font-semibold tabular-nums text-[var(--text-1)]">
+            {telemetry.system.cpu.cores} cores •{' '}
+            {telemetry.system.memory.usagePercent !== null
+              ? `${telemetry.system.memory.usagePercent}% RAM`
+              : 'unavailable'}
           </div>
-          <div className="text-xs text-slate-500">
+          <div className="text-xs font-mono text-[var(--text-3)]">
             Process uptime: {formatUptime(telemetry.system.processUptimeSeconds)}
           </div>
-        </div>
+        </Card>
       </div>
 
       {/* Stage latencies + Loaded models */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Activity className="w-4 h-4 text-cyan-400" />
+        <Card className="p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-[var(--text-1)] flex items-center gap-2">
+            <Activity className="w-4 h-4 text-[var(--accent)]" />
             Recent Scan Stage Latencies (Last 100 Completed Runs)
           </h3>
           <StageLatencyRow
@@ -184,24 +184,24 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
             label="Biometric Face Verification"
             summary={telemetry.stageLatencies?.faceVerification}
           />
-          <div className="pt-2 text-xs text-slate-400 flex items-center justify-between border-t border-slate-800/80">
+          <div className="pt-2.5 text-xs text-[var(--text-3)] flex items-center justify-between border-t border-[var(--border)]">
             <span>Biometric match rate across recorded checks</span>
-            <span className="font-mono text-slate-200">
+            <span className="font-mono font-semibold text-[var(--text-1)]">
               {telemetry.metrics.biometricSuccessRatePercent !== null
                 ? `${telemetry.metrics.biometricSuccessRatePercent}% (${telemetry.metrics.totalFaceVerifications} checks)`
                 : 'unavailable'}
             </span>
           </div>
-        </div>
+        </Card>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <HardDrive className="w-4 h-4 text-emerald-400" />
+        <Card className="p-5 space-y-4">
+          <h3 className="text-sm font-semibold text-[var(--text-1)] flex items-center gap-2">
+            <HardDrive className="w-4 h-4 text-[var(--safe)]" />
             Loaded AI Models &amp; Calibration Profiles
           </h3>
 
           <div>
-            <div className="text-xs font-medium text-slate-400 uppercase mb-2">
+            <div className="text-[11px] font-mono font-semibold text-[var(--text-3)] uppercase mb-2">
               Runtime Models Reported by FastAPI
             </div>
             {telemetry.aiService?.loadedModels && telemetry.aiService.loadedModels.length > 0 ? (
@@ -209,53 +209,53 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({
                 {telemetry.aiService.loadedModels.map((model) => (
                   <div
                     key={model.name}
-                    className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs"
+                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] text-xs"
                   >
-                    <span className="text-slate-200 font-medium">{model.name}</span>
-                    <span className="font-mono text-cyan-300">{model.version}</span>
+                    <span className="text-[var(--text-1)] font-medium">{model.name}</span>
+                    <span className="font-mono text-[var(--accent)] font-semibold">{model.version}</span>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs text-slate-400 font-mono">
+              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] text-xs text-[var(--text-3)] font-mono">
                 unavailable (FastAPI biometric models not loaded or service offline)
               </div>
             )}
           </div>
 
           <div>
-            <div className="text-xs font-medium text-slate-400 uppercase mb-2 flex items-center gap-1.5">
-              <FileCode2 className="w-3.5 h-3.5 text-amber-400" />
+            <div className="text-[11px] font-mono font-semibold text-[var(--text-3)] uppercase mb-2 flex items-center gap-1.5">
+              <FileCode2 className="w-3.5 h-3.5 text-[var(--warning)]" />
               On-Disk Calibration Files
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80">
-                <div className="text-slate-400">Liveness</div>
-                <div className="font-mono text-white mt-0.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
+                <div className="text-[var(--text-3)]">Liveness</div>
+                <div className="font-mono font-semibold text-[var(--text-1)] mt-0.5">
                   {telemetry.calibrations?.liveness?.version || 'unavailable'} ({telemetry.calibrations?.liveness?.status || 'unavailable'})
                 </div>
               </div>
-              <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80">
-                <div className="text-slate-400">Risk Scoring</div>
-                <div className="font-mono text-white mt-0.5">
+              <div className="p-3 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
+                <div className="text-[var(--text-3)]">Risk Scoring</div>
+                <div className="font-mono font-semibold text-[var(--text-1)] mt-0.5">
                   {telemetry.calibrations?.risk?.version || 'unavailable'} ({telemetry.calibrations?.risk?.status || 'unavailable'})
                 </div>
               </div>
-              <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80">
-                <div className="text-slate-400">Tampering Fusion</div>
-                <div className="font-mono text-white mt-0.5">
+              <div className="p-3 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
+                <div className="text-[var(--text-3)]">Tampering Fusion</div>
+                <div className="font-mono font-semibold text-[var(--text-1)] mt-0.5">
                   {telemetry.calibrations?.tamperingFusion?.version || 'unavailable'} ({telemetry.calibrations?.tamperingFusion?.status || 'unavailable'})
                 </div>
               </div>
-              <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80">
-                <div className="text-slate-400">Tampering Detectors</div>
-                <div className="font-mono text-white mt-0.5">
+              <div className="p-3 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
+                <div className="text-[var(--text-3)]">Tampering Detectors</div>
+                <div className="font-mono font-semibold text-[var(--text-1)] mt-0.5">
                   {telemetry.calibrations?.tamperingDetectors?.version || 'unavailable'} ({telemetry.calibrations?.tamperingDetectors?.status || 'unavailable'})
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </Card>
       </div>
     </div>
   );

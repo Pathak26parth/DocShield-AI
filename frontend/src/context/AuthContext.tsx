@@ -13,8 +13,8 @@ interface AuthContextType {
   isAdmin: boolean;
   roles: string[];
   permissions: string[];
-  login: (credentials: { email: string; password: string }) => Promise<void>;
-  register: (data: { name: string; email: string; password: string; role?: string }) => Promise<void>;
+  login: (credentials: { email: string; password: string }) => Promise<User | null>;
+  register: (data: { name: string; email: string; password: string; role?: string }) => Promise<User | null>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   hasRole: (role: string | string[]) => boolean;
@@ -71,20 +71,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
   }, [refreshProfile]);
 
-  const login = async (credentials: { email: string; password: string }) => {
+  const login = async (credentials: { email: string; password: string }): Promise<User | null> => {
     const res = await authApi.login(credentials);
     if (res.success && res.data) {
       setAccessToken(res.data.tokens.accessToken);
       setUser(res.data.user);
+      return res.data.user;
     }
+    return null;
   };
 
-  const register = async (data: { name: string; email: string; password: string; role?: string }) => {
+  const register = async (data: { name: string; email: string; password: string; role?: string }): Promise<User | null> => {
     const res = await authApi.register(data);
     if (res.success && res.data) {
       setAccessToken(res.data.tokens.accessToken);
       setUser(res.data.user);
+      return res.data.user;
     }
+    return null;
   };
 
   const logout = async () => {

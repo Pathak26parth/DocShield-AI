@@ -69,7 +69,7 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex items-center justify-between h-14">
           {/* 3D Animated Logo */}
-          <Link to="/" className="flex items-center gap-2.5 group flex-shrink-0">
+          <Link to={isSuperAdmin ? '/admin' : '/'} className="flex items-center gap-2.5 group flex-shrink-0">
             <DocShieldLogo size={32} animated glow />
             <div className="flex items-baseline gap-1">
               <span className="font-bold text-sm text-[var(--text-1)] tracking-tight group-hover:text-[var(--accent)] transition-colors">
@@ -83,29 +83,30 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
 
           {/* Desktop Center Nav Links */}
           <nav className="hidden lg:flex items-center gap-1">
-            {NAV_LINKS.map((link) => {
-              const active = location.pathname.startsWith(link.path);
-              return (
-                <Link
-                  key={link.path}
-                  to={link.path}
-                  className={cn(
-                    'relative px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all duration-200',
-                    active
-                      ? 'text-[var(--accent)] bg-[var(--accent-muted)] font-bold border border-[var(--border-accent)] shadow-sm'
-                      : 'text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-raised)]'
-                  )}
-                >
-                  {link.label}
-                  {active && (
-                    <motion.div
-                      layoutId="active-indicator"
-                      className="absolute bottom-0 inset-x-2 h-[2px] bg-[var(--accent)] rounded-full"
-                    />
-                  )}
-                </Link>
-              );
-            })}
+            {!isSuperAdmin &&
+              NAV_LINKS.map((link) => {
+                const active = location.pathname.startsWith(link.path);
+                return (
+                  <Link
+                    key={link.path}
+                    to={link.path}
+                    className={cn(
+                      'relative px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all duration-200',
+                      active
+                        ? 'text-[var(--accent)] bg-[var(--accent-muted)] font-bold border border-[var(--border-accent)] shadow-sm'
+                        : 'text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-raised)]'
+                    )}
+                  >
+                    {link.label}
+                    {active && (
+                      <motion.div
+                        layoutId="active-indicator"
+                        className="absolute bottom-0 inset-x-2 h-[2px] bg-[var(--accent)] rounded-full"
+                      />
+                    )}
+                  </Link>
+                );
+              })}
             {canAccessConsole && (
               <Link
                 to="/admin"
@@ -116,7 +117,7 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
                     : 'text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-raised)]'
                 )}
               >
-                Admin
+                {isSuperAdmin ? 'Admin Dashboard' : 'Admin'}
                 {location.pathname.startsWith('/admin') && (
                   <motion.div
                     layoutId="active-indicator"
@@ -181,7 +182,7 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                           </svg>
-                          Admin Panel
+                          {isSuperAdmin ? 'Admin Dashboard' : 'Admin Panel'}
                         </Link>
                       )}
 
@@ -215,19 +216,21 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
               </div>
             )}
 
-            {/* Primary Action Button */}
-            <Link to="/scanner" className="hidden sm:block">
-              <MagneticButton>
-                <Button size="sm" variant="primary" className="shadow-[0_0_15px_rgba(0,184,169,0.3)] font-bold">
-                  <svg className="w-3.5 h-3.5 group-hover:translate-y-[-1px] transition-transform" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="17 8 12 3 7 8" />
-                    <line x1="12" y1="3" x2="12" y2="15" />
-                  </svg>
-                  Start Scan
-                </Button>
-              </MagneticButton>
-            </Link>
+            {/* Primary Action Button (hidden for Admin role) */}
+            {!isSuperAdmin && (
+              <Link to="/scanner" className="hidden sm:block">
+                <MagneticButton>
+                  <Button size="sm" variant="primary" className="shadow-[0_0_15px_rgba(0,184,169,0.3)] font-bold">
+                    <svg className="w-3.5 h-3.5 group-hover:translate-y-[-1px] transition-transform" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="17 8 12 3 7 8" />
+                      <line x1="12" y1="3" x2="12" y2="15" />
+                    </svg>
+                    Start Scan
+                  </Button>
+                </MagneticButton>
+              </Link>
+            )}
 
             {/* Mobile hamburger menu toggle */}
             <button
@@ -256,20 +259,21 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
             exit={{ opacity: 0, height: 0 }}
             className="lg:hidden border-b border-[var(--border)] bg-[var(--surface)] px-4 py-4 space-y-2 text-xs font-mono"
           >
-            {NAV_LINKS.map((link) => (
-              <Link
-                key={link.path}
-                to={link.path}
-                className={cn(
-                  'block px-3 py-2 rounded-lg transition-colors',
-                  location.pathname.startsWith(link.path)
-                    ? 'text-[var(--accent)] bg-[var(--accent-muted)] font-bold'
-                    : 'text-[var(--text-2)] hover:bg-[var(--surface-raised)]'
-                )}
-              >
-                {link.label}
-              </Link>
-            ))}
+            {!isSuperAdmin &&
+              NAV_LINKS.map((link) => (
+                <Link
+                  key={link.path}
+                  to={link.path}
+                  className={cn(
+                    'block px-3 py-2 rounded-lg transition-colors',
+                    location.pathname.startsWith(link.path)
+                      ? 'text-[var(--accent)] bg-[var(--accent-muted)] font-bold'
+                      : 'text-[var(--text-2)] hover:bg-[var(--surface-raised)]'
+                  )}
+                >
+                  {link.label}
+                </Link>
+              ))}
 
             {canAccessConsole && (
               <Link
@@ -281,7 +285,7 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
                     : 'text-[var(--accent)] hover:bg-[var(--surface-raised)]'
                 )}
               >
-                Admin Panel
+                {isSuperAdmin ? 'Admin Dashboard' : 'Admin Panel'}
               </Link>
             )}
 

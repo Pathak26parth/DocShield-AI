@@ -98,11 +98,11 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route path="/verify-email" element={<PageWrapper><VerifyEmailPage /></PageWrapper>} />
               <Route path="/invitations/accept" element={<PageWrapper><AcceptInvitationPage /></PageWrapper>} />
 
-              {/* Protected Operational & Inspection Routes */}
+              {/* Protected Operational & Inspection Routes (restricted from Admin role) */}
               <Route
                 path="/scanner"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute excludeRoles={['super_admin']}>
                     <PageWrapper><ScannerPage /></PageWrapper>
                   </ProtectedRoute>
                 }
@@ -110,7 +110,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route
                 path="/intelligence"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute excludeRoles={['super_admin']}>
                     <PageWrapper><IntelligencePage /></PageWrapper>
                   </ProtectedRoute>
                 }
@@ -118,7 +118,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route
                 path="/forensics"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute excludeRoles={['super_admin']}>
                     <PageWrapper><AnalysisPage /></PageWrapper>
                   </ProtectedRoute>
                 }
@@ -126,7 +126,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route
                 path="/analysis"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute excludeRoles={['super_admin']}>
                     <PageWrapper><AnalysisPage /></PageWrapper>
                   </ProtectedRoute>
                 }
@@ -134,7 +134,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route
                 path="/threats"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute excludeRoles={['super_admin']}>
                     <PageWrapper><ThreatsPage /></PageWrapper>
                   </ProtectedRoute>
                 }
@@ -142,7 +142,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route
                 path="/vault"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute excludeRoles={['super_admin']}>
                     <PageWrapper><VaultPage /></PageWrapper>
                   </ProtectedRoute>
                 }
@@ -150,7 +150,7 @@ const AppRoutes: React.FC<{ theme: 'dark' | 'light'; onToggle: () => void }> = (
               <Route
                 path="/reports"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute excludeRoles={['super_admin']}>
                     <PageWrapper><ReportsPage /></PageWrapper>
                   </ProtectedRoute>
                 }

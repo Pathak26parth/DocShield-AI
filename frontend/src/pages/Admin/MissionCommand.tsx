@@ -4,7 +4,6 @@ import {
   Activity,
   Users,
   FileCheck,
-  AlertTriangle,
   Sliders,
   RefreshCw,
   Clock,
@@ -13,9 +12,10 @@ import {
   FileText,
   Server,
   ShieldAlert,
+  ChevronRight,
+  RotateCcw,
 } from 'lucide-react';
 import { Button, Badge, Card, cn } from '../../components/ui';
-import { DocShieldLogo } from '../../components/common/DocShieldLogo';
 import { useAuth } from '../../hooks/useAuth';
 import {
   adminApi,
@@ -42,19 +42,69 @@ type AdminTabId =
 interface TabConfig {
   id: AdminTabId;
   label: string;
+  description: string;
   permission: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const ADMIN_TABS: TabConfig[] = [
-  { id: 'overview', label: 'Overview', permission: 'admin:overview', icon: Activity },
-  { id: 'users', label: 'Users and Roles', permission: 'users:read', icon: Users },
-  { id: 'review', label: 'Review Queue', permission: 'review_queue:read', icon: ClipboardCheck },
-  { id: 'watchlists', label: 'Watchlist', permission: 'watchlist:read', icon: ShieldAlert },
-  { id: 'audit', label: 'Audit Trail', permission: 'audit_logs:read', icon: FileText },
-  { id: 'policies', label: 'Policies', permission: 'policies:read', icon: Sliders },
-  { id: 'status', label: 'System Status', permission: 'system_status:read', icon: Server },
+  {
+    id: 'overview',
+    label: 'Overview',
+    description: 'Operational summary across scans, review queue, watchlists, and audit activity.',
+    permission: 'admin:overview',
+    icon: Activity,
+  },
+  {
+    id: 'users',
+    label: 'Users and Roles',
+    description: 'Manage accounts, invite operators, assign roles, and revoke sessions.',
+    permission: 'users:read',
+    icon: Users,
+  },
+  {
+    id: 'review',
+    label: 'Review Queue',
+    description: 'Triage flagged and inconclusive screenings with supervisor sign-off.',
+    permission: 'review_queue:read',
+    icon: ClipboardCheck,
+  },
+  {
+    id: 'watchlists',
+    label: 'Watchlist',
+    description: 'Manage local watchlist entries, expiration dates, and bulk CSV imports.',
+    permission: 'watchlist:read',
+    icon: ShieldAlert,
+  },
+  {
+    id: 'audit',
+    label: 'Audit Trail',
+    description: 'Inspect filtered append-only governance and access records.',
+    permission: 'audit_logs:read',
+    icon: FileText,
+  },
+  {
+    id: 'policies',
+    label: 'Policies',
+    description: 'Configure and enforce verification, tampering, liveness, and session thresholds.',
+    permission: 'policies:read',
+    icon: Sliders,
+  },
+  {
+    id: 'status',
+    label: 'System Status',
+    description: 'Live database, AI service readiness, model profiles, and scan latency.',
+    permission: 'system_status:read',
+    icon: Server,
+  },
 ];
+
+const ROLE_DISPLAY: Record<string, string> = {
+  super_admin: 'Admin',
+  supervisor: 'Supervisor',
+  auditor: 'Auditor',
+  screening_officer: 'Officer',
+};
 
 export const MissionCommandPage: React.FC = () => {
   const { user, hasPermission } = useAuth();
@@ -73,7 +123,7 @@ export const MissionCommandPage: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
 
-  // Editable policy form state synced from GET /admin/policies
+  // Policy form state synced from GET /admin/policies
   const [faceThreshold, setFaceThreshold] = useState<number>(0.45);
   const [livenessStrictness, setLivenessStrictness] = useState<'STANDARD' | 'STRICT'>('STRICT');
   const [tamperingSensitivity, setTamperingSensitivity] = useState<number>(40);
@@ -86,7 +136,6 @@ export const MissionCommandPage: React.FC = () => {
   const canReadPolicies = hasPermission('policies:read');
   const canUpdatePolicies = hasPermission('policies:update');
 
-  // Keep activeTab valid for the signed-in role
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
       setActiveTab(visibleTabs[0].id);
@@ -164,46 +213,52 @@ export const MissionCommandPage: React.FC = () => {
   const formatCount = (value: number | null | undefined) =>
     value === null || value === undefined ? 'unavailable' : value.toLocaleString();
 
-  const renderPolicyMeta = (entry?: EffectivePolicies['face_match_threshold'] | EffectivePolicies['liveness_strictness'] | EffectivePolicies['tampering_sensitivity'] | EffectivePolicies['session_inactivity_timeout']) => {
+  const renderPolicyMeta = (
+    entry?:
+      | EffectivePolicies['face_match_threshold']
+      | EffectivePolicies['liveness_strictness']
+      | EffectivePolicies['tampering_sensitivity']
+      | EffectivePolicies['session_inactivity_timeout']
+  ) => {
     if (!entry) return 'Loading policy metadata...';
     const editor = entry.updatedByName || entry.updatedByEmail || 'Default config';
     const when = entry.updatedAt ? formatDateTime(entry.updatedAt) : 'Not customized yet';
-    return `Effective: ${entry.value} (${entry.source}) • Last updated by ${editor} • ${when}`;
+    return `${entry.source === 'database' ? 'Database override' : 'Default'} • ${editor} • ${when}`;
   };
 
+  const activeTabMeta = visibleTabs.find((t) => t.id === activeTab) || visibleTabs[0];
+  const roleLabel =
+    (user?.roles || []).map((r) => ROLE_DISPLAY[r] || r).join(', ') || 'Operator';
+
   return (
-    <div className="min-h-screen bg-[var(--bg-void)] text-[var(--text-1)] pb-20 relative">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 relative z-10">
-        {/* Header Bar */}
-        <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-6 border-b border-[var(--border-hairline)]">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/40 flex items-center justify-center">
-                <DocShieldLogo size={18} />
-              </div>
-              <Badge variant="neutral" size="sm" className="font-mono">
-                ADMINISTRATION CONSOLE
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text-1)] pt-20 pb-16">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Top Workspace Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[var(--border)]">
+          <div>
+            <div className="flex items-center gap-2 mb-1.5">
+              <Badge variant="accent" size="sm" className="font-mono">
+                DocShield Admin
               </Badge>
-              <Badge variant="neutral" size="sm" className="font-mono">
-                SINGLE-ORGANIZATION DEPLOYMENT
-              </Badge>
+              <span className="text-xs font-mono text-[var(--text-3)]">
+                Single-Organization Console
+              </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-              DocShield Operations Console
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-1)]">
+              {activeTabMeta?.label || 'Administration Dashboard'}
             </h1>
-            <p className="text-xs sm:text-sm text-[var(--text-3)]">
-              Role-scoped review queue, user governance, local watchlist management, append-only audit trail, enforced thresholds, and live system diagnostics.
+            <p className="text-xs sm:text-sm text-[var(--text-2)] mt-1">
+              {activeTabMeta?.description ||
+                'Role-scoped document screening administration and governance.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono">
-              <div className="text-[10px] text-[var(--text-3)]">OPERATOR</div>
-              <div className="text-white font-semibold">
-                {user?.email || 'Authenticated'} ({user?.roles?.join(', ') || 'role'})
-              </div>
-            </div>
-
+            {lastRefreshed && (
+              <span className="text-xs font-mono text-[var(--text-3)]">
+                Synced {lastRefreshed.toLocaleTimeString()}
+              </span>
+            )}
             <Button
               variant="secondary"
               size="sm"
@@ -215,12 +270,12 @@ export const MissionCommandPage: React.FC = () => {
               Refresh
             </Button>
           </div>
-        </header>
+        </div>
 
-        {/* Navigation Tabs */}
+        {/* Mobile / Tablet Section Switcher */}
         <nav
-          aria-label="Admin console sections"
-          className="flex items-center gap-1.5 py-4 border-b border-[var(--border-hairline)] overflow-x-auto no-scrollbar"
+          aria-label="Admin sections"
+          className="flex lg:hidden items-center gap-1.5 py-3.5 border-b border-[var(--border)] overflow-x-auto no-scrollbar"
         >
           {visibleTabs.map((tab) => {
             const Icon = tab.icon;
@@ -230,10 +285,10 @@ export const MissionCommandPage: React.FC = () => {
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-mono font-semibold whitespace-nowrap transition-colors border',
+                  'flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border',
                   isActive
-                    ? 'bg-[var(--accent)]/15 text-[var(--accent)] border-[var(--accent)]/40'
-                    : 'text-[var(--text-3)] border-transparent hover:text-white hover:bg-white/5'
+                    ? 'bg-[var(--accent-muted)] text-[var(--accent)] border-[var(--border-accent)] font-semibold'
+                    : 'text-[var(--text-2)] border-transparent hover:text-[var(--text-1)] hover:bg-[var(--surface-raised)]'
                 )}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -243,352 +298,545 @@ export const MissionCommandPage: React.FC = () => {
           })}
         </nav>
 
-        {/* Tab Body */}
-        <main className="mt-6">
-          {visibleTabs.length === 0 ? (
-            <Card className="p-8 text-center text-sm text-[var(--text-3)]">
-              Your account does not hold permissions for administrative sections.
-            </Card>
-          ) : null}
-
-          {activeTab === 'overview' && canReadOverview && (
-            <div className="space-y-6">
-              {/* 4 Plain Real Count Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
-                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
-                    <span>Users</span>
-                    <Users className="w-4 h-4 text-sky-400" />
-                  </div>
-                  <div className="mt-2 text-3xl font-bold font-mono text-white">
-                    {loading && overviewCounts.totalUsers === null ? 'Loading...' : formatCount(overviewCounts.totalUsers)}
-                  </div>
-                  <div className="mt-1 text-xs text-[var(--text-3)]">Registered accounts in organization</div>
-                </Card>
-
-                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
-                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
-                    <span>Scans</span>
-                    <FileCheck className="w-4 h-4 text-emerald-400" />
-                  </div>
-                  <div className="mt-2 text-3xl font-bold font-mono text-white">
-                    {loading && overviewCounts.totalScreenings === null ? 'Loading...' : formatCount(overviewCounts.totalScreenings)}
-                  </div>
-                  <div className="mt-1 text-xs text-[var(--text-3)]">Completed document screening records</div>
-                </Card>
-
-                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
-                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
-                    <span>Review Queue</span>
-                    <ClipboardCheck className="w-4 h-4 text-amber-400" />
-                  </div>
-                  <div className="mt-2 text-3xl font-bold font-mono text-white">
-                    {loading && overviewCounts.reviewQueueSize === null ? 'Loading...' : formatCount(overviewCounts.reviewQueueSize)}
-                  </div>
-                  <div className="mt-1 text-xs text-[var(--text-3)]">Open &amp; claimed cases awaiting resolution</div>
-                </Card>
-
-                <Card className="p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
-                  <div className="flex items-center justify-between text-xs font-mono text-[var(--text-3)] uppercase">
-                    <span>Watchlist Entries</span>
-                    <AlertTriangle className="w-4 h-4 text-rose-400" />
-                  </div>
-                  <div className="mt-2 text-3xl font-bold font-mono text-white">
-                    {loading && overviewCounts.totalActiveWatchlists === null
-                      ? 'Loading...'
-                      : formatCount(overviewCounts.totalActiveWatchlists)}
-                  </div>
-                  <div className="mt-1 text-xs text-[var(--text-3)]">Active non-expired local watchlist records</div>
-                </Card>
+        {/* Main Workspace Split (Sidebar + Panel Content) */}
+        <div className="mt-6 grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-6 items-start">
+          {/* Desktop Left Rail */}
+          <aside className="hidden lg:block sticky top-20 space-y-4">
+            <Card className="p-2.5 space-y-1">
+              <div className="px-3 py-2.5 mb-1 border-b border-[var(--border)]">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-3)]">
+                  Signed In As
+                </div>
+                <div className="text-sm font-semibold text-[var(--text-1)] truncate mt-0.5">
+                  {user?.name || 'Administrator'}
+                </div>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  <span className="text-[11px] font-mono text-[var(--text-3)] truncate">
+                    {user?.email}
+                  </span>
+                  <Badge variant="neutral" size="sm" className="shrink-0 font-mono">
+                    {roleLabel}
+                  </Badge>
+                </div>
               </div>
 
-              {/* Recent Screenings + Recent Activity */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <Card className="lg:col-span-7 p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-sm font-semibold text-white">Recent Screening Verdicts</h2>
-                    <span className="text-[11px] font-mono text-[var(--text-3)]">
-                      {lastRefreshed ? `Updated ${lastRefreshed.toLocaleTimeString()}` : ''}
-                    </span>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-[var(--border-hairline)] text-[var(--text-3)] font-mono">
-                          <th className="py-2 pr-3">Document</th>
-                          <th className="py-2 pr-3">Type</th>
-                          <th className="py-2 pr-3">Verdict</th>
-                          <th className="py-2 pr-3">Risk</th>
-                          <th className="py-2">Time</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-hairline)]/50 font-mono">
-                        {(overview?.recentScreenings || []).length === 0 ? (
+              <nav aria-label="Admin sidebar navigation" className="space-y-1">
+                {visibleTabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  const showQueueBadge =
+                    tab.id === 'review' &&
+                    overviewCounts.reviewQueueSize !== null &&
+                    overviewCounts.reviewQueueSize > 0;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={cn(
+                        'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors border text-left',
+                        isActive
+                          ? 'bg-[var(--accent-muted)] text-[var(--accent)] border-[var(--border-accent)] font-semibold'
+                          : 'text-[var(--text-2)] border-transparent hover:text-[var(--text-1)] hover:bg-[var(--surface-raised)]'
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{tab.label}</span>
+                      </span>
+                      {showQueueBadge ? (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[var(--warning)]/15 text-[var(--warning)] font-mono text-[10px] font-bold">
+                          {overviewCounts.reviewQueueSize}
+                        </span>
+                      ) : isActive ? (
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </nav>
+            </Card>
+          </aside>
+
+          {/* Primary Content Column */}
+          <main className="min-w-0">
+            {visibleTabs.length === 0 ? (
+              <Card className="p-10 text-center text-sm text-[var(--text-2)]">
+                Your account does not hold permissions for administrative sections.
+              </Card>
+            ) : null}
+
+            {activeTab === 'overview' && canReadOverview && (
+              <div className="space-y-6">
+                {/* 4 Clean Plain-Count KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  <Card
+                    onClick={() => hasPermission('users:read') && setActiveTab('users')}
+                    className={cn(
+                      'p-5 transition-colors',
+                      hasPermission('users:read') &&
+                        'cursor-pointer hover:border-[var(--border-accent)]'
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-mono uppercase tracking-wider text-[var(--text-3)]">
+                        Users
+                      </span>
+                      <span className="w-8 h-8 rounded-lg bg-[var(--info)]/10 text-[var(--info)] flex items-center justify-center">
+                        <Users className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-3 text-3xl font-bold font-mono tabular-nums text-[var(--text-1)]">
+                      {loading && overviewCounts.totalUsers === null
+                        ? '...'
+                        : formatCount(overviewCounts.totalUsers)}
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--text-3)]">
+                      Accounts in organization
+                    </div>
+                  </Card>
+
+                  <Card className="p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-mono uppercase tracking-wider text-[var(--text-3)]">
+                        Scans
+                      </span>
+                      <span className="w-8 h-8 rounded-lg bg-[var(--safe)]/10 text-[var(--safe)] flex items-center justify-center">
+                        <FileCheck className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-3 text-3xl font-bold font-mono tabular-nums text-[var(--text-1)]">
+                      {loading && overviewCounts.totalScreenings === null
+                        ? '...'
+                        : formatCount(overviewCounts.totalScreenings)}
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--text-3)]">
+                      Completed document screenings
+                    </div>
+                  </Card>
+
+                  <Card
+                    onClick={() => hasPermission('review_queue:read') && setActiveTab('review')}
+                    className={cn(
+                      'p-5 transition-colors',
+                      hasPermission('review_queue:read') &&
+                        'cursor-pointer hover:border-[var(--border-accent)]'
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-mono uppercase tracking-wider text-[var(--text-3)]">
+                        Review Queue
+                      </span>
+                      <span className="w-8 h-8 rounded-lg bg-[var(--warning)]/10 text-[var(--warning)] flex items-center justify-center">
+                        <ClipboardCheck className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-3 text-3xl font-bold font-mono tabular-nums text-[var(--text-1)]">
+                      {loading && overviewCounts.reviewQueueSize === null
+                        ? '...'
+                        : formatCount(overviewCounts.reviewQueueSize)}
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--text-3)]">
+                      Open &amp; claimed cases awaiting resolution
+                    </div>
+                  </Card>
+
+                  <Card
+                    onClick={() => hasPermission('watchlist:read') && setActiveTab('watchlists')}
+                    className={cn(
+                      'p-5 transition-colors',
+                      hasPermission('watchlist:read') &&
+                        'cursor-pointer hover:border-[var(--border-accent)]'
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-mono uppercase tracking-wider text-[var(--text-3)]">
+                        Watchlist Entries
+                      </span>
+                      <span className="w-8 h-8 rounded-lg bg-[var(--threat)]/10 text-[var(--threat)] flex items-center justify-center">
+                        <ShieldAlert className="w-4 h-4" />
+                      </span>
+                    </div>
+                    <div className="mt-3 text-3xl font-bold font-mono tabular-nums text-[var(--text-1)]">
+                      {loading && overviewCounts.totalActiveWatchlists === null
+                        ? '...'
+                        : formatCount(overviewCounts.totalActiveWatchlists)}
+                    </div>
+                    <div className="mt-1 text-xs text-[var(--text-3)]">
+                      Active non-expired local entries
+                    </div>
+                  </Card>
+                </div>
+
+                {/* Recent Screenings & Audit Activity */}
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+                  <Card className="xl:col-span-7 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between">
+                      <div>
+                        <h2 className="text-sm font-semibold text-[var(--text-1)]">
+                          Recent Screening Verdicts
+                        </h2>
+                        <p className="text-xs text-[var(--text-3)]">
+                          Latest 10 automated screening evaluations
+                        </p>
+                      </div>
+                      {hasPermission('review_queue:read') && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setActiveTab('review')}
+                          className="text-xs font-mono"
+                        >
+                          Open Review Queue
+                        </Button>
+                      )}
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-[var(--surface-alt)] border-b border-[var(--border)] text-[var(--text-3)] font-mono uppercase">
                           <tr>
-                            <td colSpan={5} className="py-6 text-center text-[var(--text-3)]">
-                              No screening records found.
-                            </td>
+                            <th className="py-2.5 px-5">Document</th>
+                            <th className="py-2.5 px-3">Type</th>
+                            <th className="py-2.5 px-3">Verdict</th>
+                            <th className="py-2.5 px-3">Risk</th>
+                            <th className="py-2.5 px-5 text-right">Time</th>
                           </tr>
-                        ) : (
-                          overview!.recentScreenings.map((item) => (
-                            <tr key={item.id} className="hover:bg-white/5">
-                              <td className="py-2.5 pr-3 text-white font-sans truncate max-w-[180px]">
-                                {item.document_name || item.document_id}
-                              </td>
-                              <td className="py-2.5 pr-3 text-[var(--text-3)]">{item.document_type || 'N/A'}</td>
-                              <td className="py-2.5 pr-3">
-                                <Badge
-                                  variant={
-                                    item.verdict === 'APPROVED' || item.verdict === 'VERIFIED'
-                                      ? 'safe'
-                                      : item.verdict === 'REJECTED'
-                                        ? 'threat'
-                                        : 'warning'
-                                  }
-                                  size="sm"
-                                >
-                                  {item.verdict}
-                                </Badge>
-                              </td>
-                              <td className="py-2.5 pr-3 text-white">{item.overall_risk_score}</td>
-                              <td className="py-2.5 text-[var(--text-3)]">
-                                {formatDateTime(item.created_at)}
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border)] font-mono">
+                          {(overview?.recentScreenings || []).length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="py-10 text-center text-[var(--text-3)]">
+                                No screening records found.
                               </td>
                             </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </Card>
+                          ) : (
+                            overview!.recentScreenings.map((item) => (
+                              <tr
+                                key={item.id}
+                                className="hover:bg-[var(--surface-raised)] transition-colors"
+                              >
+                                <td className="py-3 px-5 text-[var(--text-1)] font-sans font-medium truncate max-w-[190px]">
+                                  {item.document_name || item.document_id}
+                                </td>
+                                <td className="py-3 px-3 text-[var(--text-2)]">
+                                  {item.document_type || 'N/A'}
+                                </td>
+                                <td className="py-3 px-3">
+                                  <Badge
+                                    variant={
+                                      item.verdict === 'APPROVED' ||
+                                      item.verdict === 'VERIFIED' ||
+                                      item.verdict === 'PASSED'
+                                        ? 'safe'
+                                        : item.verdict === 'REJECTED'
+                                          ? 'threat'
+                                          : 'warning'
+                                    }
+                                    size="sm"
+                                  >
+                                    {item.verdict}
+                                  </Badge>
+                                </td>
+                                <td className="py-3 px-3 text-[var(--text-1)] tabular-nums">
+                                  {item.overall_risk_score}
+                                </td>
+                                <td className="py-3 px-5 text-right text-[var(--text-3)] whitespace-nowrap">
+                                  {formatDateTime(item.created_at)}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
 
-                <Card className="lg:col-span-5 p-5 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
-                  <h2 className="text-sm font-semibold text-white mb-4">Recent Audit Activity</h2>
-                  <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                    {(overview?.recentAudits || []).length === 0 ? (
-                      <div className="py-6 text-center text-xs text-[var(--text-3)] font-mono">
-                        No audit events recorded.
+                  <Card className="xl:col-span-5 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between">
+                      <div>
+                        <h2 className="text-sm font-semibold text-[var(--text-1)]">
+                          Recent Audit Activity
+                        </h2>
+                        <p className="text-xs text-[var(--text-3)]">
+                          Latest redacted governance events
+                        </p>
                       </div>
-                    ) : (
-                      overview!.recentAudits.map((log) => (
-                        <div
-                          key={log.id}
-                          className="p-3 rounded-lg bg-[var(--bg-void)]/60 border border-[var(--border-hairline)]/60 text-xs"
+                      {hasPermission('audit_logs:read') && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setActiveTab('audit')}
+                          className="text-xs font-mono"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono font-semibold text-[var(--accent)]">
-                              {log.action}
-                            </span>
-                            <span className="font-mono text-[10px] text-[var(--text-3)]">
-                              {formatDateTime(log.created_at)}
-                            </span>
-                          </div>
-                          <div className="mt-1 text-[var(--text-2)] font-mono truncate">
-                            {log.user_email || log.user_name || 'System'} • {log.resource_type}
-                          </div>
+                          Full Trail
+                        </Button>
+                      )}
+                    </div>
+                    <div className="p-4 space-y-2.5 max-h-[420px] overflow-y-auto">
+                      {(overview?.recentAudits || []).length === 0 ? (
+                        <div className="py-8 text-center text-xs text-[var(--text-3)] font-mono">
+                          No audit events recorded.
                         </div>
-                      ))
-                    )}
-                  </div>
-                </Card>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'users' && hasPermission('users:read') && (
-            <UsersManagementPanel embedded />
-          )}
-
-          {activeTab === 'review' && hasPermission('review_queue:read') && (
-            <ReviewQueuePanel />
-          )}
-
-          {activeTab === 'watchlists' && hasPermission('watchlist:read') && (
-            <WatchlistManagementPanel embedded />
-          )}
-
-          {activeTab === 'audit' && hasPermission('audit_logs:read') && (
-            <AuditTrailPanel embedded />
-          )}
-
-          {activeTab === 'policies' && canReadPolicies && (
-            <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-semibold text-white">Security &amp; Verification Policies</h2>
-                  <p className="text-xs text-[var(--text-3)]">
-                    Database overrides within validated ranges immediately enforced across face verification, tampering forensics, liveness, and session inactivity checks.
-                  </p>
-                </div>
-                {policies?.livenessConfig && (
-                  <Badge variant="neutral" size="sm" className="font-mono self-start sm:self-auto">
-                    Liveness Profile: {policies.livenessConfig.level}
-                  </Badge>
-                )}
-              </div>
-
-              {policyFeedback && (
-                <div
-                  className={cn(
-                    'px-4 py-3 rounded-lg border text-xs font-mono flex items-center gap-2',
-                    policyFeedback.type === 'success'
-                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                      : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-                  )}
-                >
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{policyFeedback.message}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleSavePolicies}>
-                <Card className="p-6 bg-[var(--bg-surface)] border-[var(--border-hairline)]">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {/* Face Match Threshold */}
-                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="policy-face-threshold" className="text-xs font-mono font-bold text-white uppercase">
-                          Face Match Cosine Threshold
-                        </label>
-                        <Badge variant="neutral" size="sm" className="font-mono">
-                          {faceThreshold.toFixed(2)}
-                        </Badge>
-                      </div>
-                      <input
-                        id="policy-face-threshold"
-                        type="range"
-                        min={policies?.face_match_threshold.min ?? 0.3}
-                        max={policies?.face_match_threshold.max ?? 0.75}
-                        step={policies?.face_match_threshold.step ?? 0.01}
-                        value={faceThreshold}
-                        disabled={!canUpdatePolicies}
-                        onChange={(e) => setFaceThreshold(parseFloat(e.target.value))}
-                        className="w-full accent-[var(--accent)]"
-                      />
-                      <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
-                        <span>Range: {policies?.face_match_threshold.min ?? 0.30} – {policies?.face_match_threshold.max ?? 0.75}</span>
-                        <span>Default: {policies?.face_match_threshold.defaultValue ?? 0.45}</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-3)] font-mono">
-                        {renderPolicyMeta(policies?.face_match_threshold)}
-                      </div>
-                    </div>
-
-                    {/* Liveness Strictness */}
-                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
-                      <div className="text-xs font-mono font-bold text-white uppercase">
-                        Liveness Challenge Strictness
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        {(['STANDARD', 'STRICT'] as const).map((level) => (
-                          <button
-                            key={level}
-                            type="button"
-                            disabled={!canUpdatePolicies}
-                            onClick={() => setLivenessStrictness(level)}
-                            className={cn(
-                              'py-2.5 px-3 rounded-lg border text-xs font-mono font-semibold transition-colors',
-                              livenessStrictness === level
-                                ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent)]'
-                                : 'border-[var(--border-hairline)] text-[var(--text-3)] hover:text-white'
-                            )}
+                      ) : (
+                        overview!.recentAudits.map((log) => (
+                          <div
+                            key={log.id}
+                            className="p-3 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] text-xs"
                           >
-                            {level}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="text-[11px] text-[var(--text-3)] font-mono">
-                        {policies?.livenessConfig
-                          ? policies.livenessConfig.description
-                          : 'STANDARD or STRICT challenge enforcement'}
-                      </div>
-                      <div className="text-[11px] text-[var(--text-3)] font-mono">
-                        {renderPolicyMeta(policies?.liveness_strictness)}
-                      </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-semibold text-[var(--accent)] truncate">
+                                {log.action}
+                              </span>
+                              <span className="font-mono text-[10px] text-[var(--text-3)] whitespace-nowrap">
+                                {formatDateTime(log.created_at)}
+                              </span>
+                            </div>
+                            <div className="mt-1 text-[var(--text-2)] font-mono text-[11px] truncate">
+                              {log.user_email || log.user_name || 'System'} • {log.resource_type}
+                            </div>
+                          </div>
+                        ))
+                      )}
                     </div>
+                  </Card>
+                </div>
+              </div>
+            )}
 
-                    {/* Tampering Sensitivity */}
-                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="policy-tampering" className="text-xs font-mono font-bold text-white uppercase">
-                          Tampering Suspicion Cutoff
-                        </label>
-                        <Badge variant="neutral" size="sm" className="font-mono">
-                          {tamperingSensitivity}%
-                        </Badge>
-                      </div>
-                      <input
-                        id="policy-tampering"
-                        type="range"
-                        min={policies?.tampering_sensitivity.min ?? 20}
-                        max={policies?.tampering_sensitivity.max ?? 60}
-                        step={policies?.tampering_sensitivity.step ?? 1}
-                        value={tamperingSensitivity}
-                        disabled={!canUpdatePolicies}
-                        onChange={(e) => setTamperingSensitivity(parseInt(e.target.value, 10))}
-                        className="w-full accent-[var(--accent)]"
-                      />
-                      <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
-                        <span>Range: {policies?.tampering_sensitivity.min ?? 20}% – {policies?.tampering_sensitivity.max ?? 60}%</span>
-                        <span>Default: {policies?.tampering_sensitivity.defaultValue ?? 40}%</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-3)] font-mono">
-                        {renderPolicyMeta(policies?.tampering_sensitivity)}
-                      </div>
-                    </div>
+            {activeTab === 'users' && hasPermission('users:read') && (
+              <UsersManagementPanel embedded />
+            )}
 
-                    {/* Session Inactivity Timeout */}
-                    <div className="p-4 rounded-xl bg-[var(--bg-void)]/60 border border-[var(--border-hairline)] space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="policy-session-timeout" className="text-xs font-mono font-bold text-white uppercase">
-                          Session Inactivity Timeout (Minutes)
-                        </label>
-                        <Clock className="w-4 h-4 text-[var(--accent)]" />
-                      </div>
-                      <input
-                        id="policy-session-timeout"
-                        type="number"
-                        min={policies?.session_inactivity_timeout.min ?? 5}
-                        max={policies?.session_inactivity_timeout.max ?? 120}
-                        step={policies?.session_inactivity_timeout.step ?? 1}
-                        value={sessionTimeout}
-                        disabled={!canUpdatePolicies}
-                        onChange={(e) => setSessionTimeout(parseInt(e.target.value, 10) || 5)}
-                        className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm font-mono text-white"
-                      />
-                      <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
-                        <span>Range: {policies?.session_inactivity_timeout.min ?? 5} – {policies?.session_inactivity_timeout.max ?? 120} min</span>
-                        <span>Default: {policies?.session_inactivity_timeout.defaultValue ?? 30} min</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-3)] font-mono">
-                        {renderPolicyMeta(policies?.session_inactivity_timeout)}
-                      </div>
-                    </div>
+            {activeTab === 'review' && hasPermission('review_queue:read') && (
+              <ReviewQueuePanel />
+            )}
+
+            {activeTab === 'watchlists' && hasPermission('watchlist:read') && (
+              <WatchlistManagementPanel embedded />
+            )}
+
+            {activeTab === 'audit' && hasPermission('audit_logs:read') && (
+              <AuditTrailPanel embedded />
+            )}
+
+            {activeTab === 'policies' && canReadPolicies && (
+              <div className="space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-semibold text-[var(--text-1)]">
+                      Security &amp; Verification Policies
+                    </h2>
+                    <p className="text-xs text-[var(--text-2)] mt-0.5">
+                      Database overrides within validated ranges immediately take effect across face verification, tampering forensics, liveness, and session inactivity checks.
+                    </p>
                   </div>
+                  {policies?.livenessConfig && (
+                    <Badge variant="neutral" size="sm" className="font-mono self-start sm:self-auto">
+                      Liveness Profile: {policies.livenessConfig.level}
+                    </Badge>
+                  )}
+                </div>
 
-                  <div className="mt-6 pt-4 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="text-xs text-[var(--text-3)] font-mono">
-                      Every save records old &amp; new values in the append-only audit log and invalidates the policy cache.
-                    </div>
-                    {canUpdatePolicies && (
-                      <Button type="submit" variant="primary" size="md" disabled={policySaving}>
-                        {policySaving ? 'Saving & Enforcing...' : 'Save & Enforce Policies'}
-                      </Button>
+                {policyFeedback && (
+                  <div
+                    className={cn(
+                      'px-4 py-3 rounded-xl border text-xs font-mono flex items-center gap-2',
+                      policyFeedback.type === 'success'
+                        ? 'bg-[var(--safe)]/10 border-[var(--safe)]/30 text-[var(--safe)]'
+                        : 'bg-[var(--threat)]/10 border-[var(--threat)]/30 text-[var(--threat)]'
                     )}
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{policyFeedback.message}</span>
                   </div>
-                </Card>
-              </form>
-            </div>
-          )}
+                )}
 
-          {activeTab === 'status' && canReadStatus && (
-            <SystemStatusPanel
-              telemetry={telemetry}
-              loading={loading || refreshing}
-              onRefresh={fetchDashboardData}
-            />
-          )}
-        </main>
+                <form onSubmit={handleSavePolicies}>
+                  <Card className="p-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                      {/* Face Match Threshold */}
+                      <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="policy-face-threshold"
+                            className="text-xs font-mono font-bold text-[var(--text-1)] uppercase"
+                          >
+                            Face Match Cosine Threshold
+                          </label>
+                          <Badge variant="accent" size="sm" className="font-mono tabular-nums">
+                            {faceThreshold.toFixed(2)}
+                          </Badge>
+                        </div>
+                        <input
+                          id="policy-face-threshold"
+                          type="range"
+                          min={policies?.face_match_threshold.min ?? 0.3}
+                          max={policies?.face_match_threshold.max ?? 0.75}
+                          step={policies?.face_match_threshold.step ?? 0.05}
+                          value={faceThreshold}
+                          disabled={!canUpdatePolicies}
+                          onChange={(e) => setFaceThreshold(parseFloat(e.target.value))}
+                          className="w-full accent-[var(--accent)] cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
+                          <span>
+                            Range: {policies?.face_match_threshold.min ?? 0.3} –{' '}
+                            {policies?.face_match_threshold.max ?? 0.75}
+                          </span>
+                          <span>Default: {policies?.face_match_threshold.defaultValue ?? 0.45}</span>
+                        </div>
+                        <div className="pt-2 border-t border-[var(--border)] text-[11px] text-[var(--text-3)] font-mono">
+                          {renderPolicyMeta(policies?.face_match_threshold)}
+                        </div>
+                      </div>
+
+                      {/* Liveness Strictness */}
+                      <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-mono font-bold text-[var(--text-1)] uppercase">
+                            Liveness Challenge Strictness
+                          </div>
+                          <Badge variant="accent" size="sm" className="font-mono">
+                            {livenessStrictness}
+                          </Badge>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {(['STANDARD', 'STRICT'] as const).map((level) => (
+                            <button
+                              key={level}
+                              type="button"
+                              disabled={!canUpdatePolicies}
+                              onClick={() => setLivenessStrictness(level)}
+                              className={cn(
+                                'py-2 px-3 rounded-lg border text-xs font-mono font-semibold transition-colors',
+                                livenessStrictness === level
+                                  ? 'bg-[var(--accent-muted)] border-[var(--border-accent)] text-[var(--accent)]'
+                                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text-1)]'
+                              )}
+                            >
+                              {level}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-2)] font-mono">
+                          {policies?.livenessConfig
+                            ? policies.livenessConfig.description
+                            : 'STANDARD or STRICT challenge enforcement'}
+                        </div>
+                        <div className="pt-2 border-t border-[var(--border)] text-[11px] text-[var(--text-3)] font-mono">
+                          {renderPolicyMeta(policies?.liveness_strictness)}
+                        </div>
+                      </div>
+
+                      {/* Tampering Sensitivity */}
+                      <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="policy-tampering"
+                            className="text-xs font-mono font-bold text-[var(--text-1)] uppercase"
+                          >
+                            Tampering Suspicion Cutoff
+                          </label>
+                          <Badge variant="accent" size="sm" className="font-mono tabular-nums">
+                            {tamperingSensitivity}%
+                          </Badge>
+                        </div>
+                        <input
+                          id="policy-tampering"
+                          type="range"
+                          min={policies?.tampering_sensitivity.min ?? 20}
+                          max={policies?.tampering_sensitivity.max ?? 60}
+                          step={policies?.tampering_sensitivity.step ?? 5}
+                          value={tamperingSensitivity}
+                          disabled={!canUpdatePolicies}
+                          onChange={(e) => setTamperingSensitivity(parseInt(e.target.value, 10))}
+                          className="w-full accent-[var(--accent)] cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
+                          <span>
+                            Range: {policies?.tampering_sensitivity.min ?? 20}% –{' '}
+                            {policies?.tampering_sensitivity.max ?? 60}%
+                          </span>
+                          <span>Default: {policies?.tampering_sensitivity.defaultValue ?? 40}%</span>
+                        </div>
+                        <div className="pt-2 border-t border-[var(--border)] text-[11px] text-[var(--text-3)] font-mono">
+                          {renderPolicyMeta(policies?.tampering_sensitivity)}
+                        </div>
+                      </div>
+
+                      {/* Session Inactivity Timeout */}
+                      <div className="p-4 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="policy-session-timeout"
+                            className="text-xs font-mono font-bold text-[var(--text-1)] uppercase"
+                          >
+                            Session Inactivity Timeout (Min)
+                          </label>
+                          <Clock className="w-4 h-4 text-[var(--accent)]" />
+                        </div>
+                        <input
+                          id="policy-session-timeout"
+                          type="number"
+                          min={policies?.session_inactivity_timeout.min ?? 5}
+                          max={policies?.session_inactivity_timeout.max ?? 120}
+                          step={policies?.session_inactivity_timeout.step ?? 1}
+                          value={sessionTimeout}
+                          disabled={!canUpdatePolicies}
+                          onChange={(e) => setSessionTimeout(parseInt(e.target.value, 10) || 5)}
+                          className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-sm font-mono text-[var(--text-1)] focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        <div className="flex justify-between text-[11px] font-mono text-[var(--text-3)]">
+                          <span>
+                            Range: {policies?.session_inactivity_timeout.min ?? 5} –{' '}
+                            {policies?.session_inactivity_timeout.max ?? 120} min
+                          </span>
+                          <span>
+                            Default: {policies?.session_inactivity_timeout.defaultValue ?? 30} min
+                          </span>
+                        </div>
+                        <div className="pt-2 border-t border-[var(--border)] text-[11px] text-[var(--text-3)] font-mono">
+                          {renderPolicyMeta(policies?.session_inactivity_timeout)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-6 pt-4 border-t border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-[var(--text-3)] font-mono">
+                        Saving writes old &amp; new policy diffs to the append-only audit log and invalidates cache.
+                      </div>
+                      {canUpdatePolicies && (
+                        <div className="flex items-center gap-2.5">
+                          {policies && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => syncPolicyForm(policies)}
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Reset
+                            </Button>
+                          )}
+                          <Button type="submit" variant="primary" size="md" disabled={policySaving}>
+                            {policySaving ? 'Saving & Enforcing...' : 'Save & Enforce Policies'}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </Card>
+                </form>
+              </div>
+            )}
+
+            {activeTab === 'status' && canReadStatus && (
+              <SystemStatusPanel
+                telemetry={telemetry}
+                loading={loading || refreshing}
+                onRefresh={fetchDashboardData}
+              />
+            )}
+          </main>
+        </div>
       </div>
     </div>
   );

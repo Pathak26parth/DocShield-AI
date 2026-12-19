@@ -17,7 +17,7 @@ export const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const from = (location.state as any)?.from?.pathname || '/scanner';
+  const fromPath = (location.state as any)?.from?.pathname as string | undefined;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,8 +30,14 @@ export const LoginPage: React.FC = () => {
     setError(null);
 
     try {
-      await login({ email: email.trim(), password });
-      navigate(from, { replace: true });
+      const signedInUser = await login({ email: email.trim(), password });
+      const isAdminAccount = Boolean(signedInUser?.roles?.includes('super_admin'));
+      const targetPath = isAdminAccount
+        ? fromPath && (fromPath.startsWith('/admin') || fromPath === '/profile')
+          ? fromPath
+          : '/admin'
+        : fromPath || '/scanner';
+      navigate(targetPath, { replace: true });
     } catch (err: any) {
       setError(err.message || 'Failed to sign in. Please check your credentials.');
     } finally {

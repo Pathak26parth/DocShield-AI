@@ -7,6 +7,7 @@ interface ProtectedRouteProps {
   children: React.ReactNode;
   requiredRole?: string | string[];
   requiredPermission?: string | string[];
+  excludeRoles?: string[];
   requireSuperAdmin?: boolean;
 }
 
@@ -14,6 +15,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requiredRole,
   requiredPermission,
+  excludeRoles,
   requireSuperAdmin = false,
 }) => {
   const { isAuthenticated, isLoading, isSuperAdmin, hasRole, hasPermission } = useAuth();
@@ -32,6 +34,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (excludeRoles && excludeRoles.some((r) => hasRole(r))) {
+    return <Navigate to={isSuperAdmin ? '/admin' : '/'} replace />;
   }
 
   const missingAdmin = requireSuperAdmin && !isSuperAdmin;
@@ -55,10 +61,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           </p>
           <div className="flex gap-2 justify-center pt-2">
             <Link
-              to="/scanner"
+              to={isSuperAdmin ? '/admin' : '/scanner'}
               className="px-4 py-2 rounded-lg text-xs border border-[var(--border)] text-[var(--text-1)] hover:bg-[var(--surface-raised)]"
             >
-              Back to Scanner
+              {isSuperAdmin ? 'Back to Admin Dashboard' : 'Back to Scanner'}
             </Link>
             <Link
               to="/login"
