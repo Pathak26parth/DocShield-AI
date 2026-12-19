@@ -6,7 +6,7 @@ export class UserRepository {
   async findById(id) {
     const sql = `
       SELECT id, name, email, password_hash, avatar_url, status, email_verified,
-             last_login_at, created_at, updated_at
+             last_login_at, last_active_at, created_at, updated_at
       FROM users
       WHERE id = ?;
     `;
@@ -16,7 +16,7 @@ export class UserRepository {
   async findByEmail(email) {
     const sql = `
       SELECT id, name, email, password_hash, avatar_url, status, email_verified,
-             last_login_at, created_at, updated_at
+             last_login_at, last_active_at, created_at, updated_at
       FROM users
       WHERE email = ?;
     `;
@@ -85,7 +85,12 @@ export class UserRepository {
   }
 
   async updateLastLogin(id) {
-    const sql = 'UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?;';
+    const sql = 'UPDATE users SET last_login_at = CURRENT_TIMESTAMP, last_active_at = CURRENT_TIMESTAMP WHERE id = ?;';
+    await db.execute(sql, [id]);
+  }
+
+  async touchLastActive(id) {
+    const sql = 'UPDATE users SET last_active_at = CURRENT_TIMESTAMP WHERE id = ?;';
     await db.execute(sql, [id]);
   }
 

@@ -88,9 +88,13 @@ export class ScreeningService {
     const nonSemanticFindings = validationFindings.filter((finding) => !semanticRules.has(finding.rule));
     const hasCriticalValidationFailure = nonSemanticFindings.some((finding) => ['CRITICAL', 'HIGH'].includes(finding.severity));
     const hasDocTypeMismatch = validationResult?.findings?.some((f) => f.rule === 'DOCUMENT_TYPE_MISMATCH');
-    const tamperingDecision = resolveTamperingOutcome(tampering);
     const riskScore = Number(riskRecord.risk_score ?? riskRecord.riskScore ?? 0);
     const riskBreakdown = riskRecord.score_breakdown || riskRecord.scoreBreakdown || {};
+    const tamperingDecision = resolveTamperingOutcome(tampering);
+    if (tamperingDecision.outcome === 'GENUINE' && riskBreakdown.tamperingOutcome === 'SUSPICIOUS') {
+      tamperingDecision.outcome = 'SUSPICIOUS';
+      tamperingDecision.source = 'policy_tampering_sensitivity';
+    }
     const tamperingPoints = Number(riskBreakdown.tamperingScore ?? riskBreakdown.tampering_score ?? 0);
     const nonTamperingRiskScore = Math.max(0, riskScore - tamperingPoints);
     const requiresManualReview = Boolean(

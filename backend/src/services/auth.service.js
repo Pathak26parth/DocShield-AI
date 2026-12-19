@@ -114,6 +114,7 @@ export class AuthService {
 
     emailService.sendVerificationEmail(user.email, rawVerificationToken).catch(() => {});
 
+    await userRepository.updateLastLogin(user.id);
     const sanitizedUser = await this.getSanitizedUser(user);
     const tokens = await this.issueTokens(sanitizedUser, null, meta);
 
@@ -165,6 +166,7 @@ export class AuthService {
 
     await userRepository.updateLastLogin(user.id);
 
+    await userRepository.updateLastLogin(user.id);
     const sanitizedUser = await this.getSanitizedUser(user);
     const tokens = await this.issueTokens(sanitizedUser, null, meta);
 
@@ -211,6 +213,7 @@ export class AuthService {
       throw AppError.unauthorized('User account is inactive or not found', 'AUTH_ACCOUNT_DISABLED');
     }
 
+    await userRepository.touchLastActive(user.id);
     const sanitizedUser = await this.getSanitizedUser(user);
     const tokens = await this.issueTokens(sanitizedUser, tokenRecord.family_id, meta);
 

@@ -8,6 +8,7 @@ import { AUDIT_ACTIONS } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
 import { aiClient } from '../ai/aiClient.js';
 import { livenessChallengeService as challenges } from './livenessChallenge.service.js';
+import { policyService } from '../policy.service.js';
 
 const unavailable = () => ({
   outcome: 'VERIFICATION_UNAVAILABLE', liveness: 'UNAVAILABLE', comparison: 'NOT_RUN',
@@ -18,14 +19,16 @@ const review = (reason_code, reason) => ({
 });
 
 // Validate the internal service contract before storing evidence. Never persist raw model output.
-export function decision(raw, challenge) {
+export function decision(raw, challenge, policyOverrides = null) {
   if (raw?.engine !== 'docshield-live-v4' || !raw.reason_code || !raw.reason) return unavailable();
-  const { engine, calibrated, calibration_version, face_model, active, passive, continuity, inference_ms, sampled_face_frames, blurred_frames,
+  let { engine, calibrated, calibration_version, face_model, active, passive, continuity, inference_ms, sampled_face_frames, blurred_frames,
     aggregate_frames, spoof_score, comparison, liveness, outcome, reason_code, reason, similarity,
     threshold, mismatch_threshold, doc_quality, live_quality } = raw;
+  const strictness = policyOverrides?.strictnessConfig;
+  const minFrames = strictness?.minClearFrames ?? 30;
   const complete = active === 'COMPLETED' && passive === 'LIVE_CLASS' && continuity === 'CONSISTENT'
     && doc_quality?.ok === true && live_quality?.ok === true && doc_quality.count === 1 && live_quality.count === 1
-    && face_model === 'buffalo_s' && Number.isInteger(sampled_face_frames) && sampled_face_frames >= 30
+    && face_model === 'buffalo_s' && Number.isInteger(sampled_face_frames) && sampled_face_frames >= minFrames
     && Number.isInteger(blurred_frames) && blurred_frames >= 0 && blurred_frames * 3 <= sampled_face_frames
     && sampled_face_frames + blurred_frames <= 2000
     && Number.isInteger(aggregate_frames) && aggregate_frames >= 3 && aggregate_frames <= 8
@@ -37,6 +40,50 @@ export function decision(raw, challenge) {
   if (similarity != null && !validated &&
       (challenge.mode !== 'research' || calibrated !== false || reason_code !== 'PROVISIONAL_SCORE' ||
        comparison !== 'INCONCLUSIVE' || liveness !== 'INCONCLUSIVE')) return unavailable();
+
+  // Enforce configured liveness strictness policy on validated sessions
+  if (validated && strictness && liveness === 'LIVE') {
+    if (blurred_frames / Math.max(1, sampled_face_frames) > strictness.maxBlurRatio) {
+      liveness = 'INCONCLUSIVE';
+      comparison = 'INCONCLUSIVE';
+      outcome = 'MANUAL_REVIEW_REQUIRED';
+      reason_code = 'LIVENESS_STRICTNESS_NOT_MET';
+      reason = `Blurred frame ratio exceeded ${strictness.level} liveness policy.`;
+    } else if (spoof_score > strictness.maxSpoofScore) {
+      liveness = 'SPOOF_DETECTED';
+      passive = 'ATTACK_SIGNAL';
+      comparison = 'NOT_RUN';
+      similarity = null;
+      outcome = 'SUSPECTED_SPOOF';
+      reason_code = 'PAD_STRICTNESS_EXCEEDED';
+      reason = `Anti-spoofing score (${spoof_score.toFixed(3)}) exceeded ${strictness.level} policy limit (${strictness.maxSpoofScore}).`;
+    }
+  }
+
+  // Enforce configured face match threshold policy on validated sessions
+  if (validated && liveness === 'LIVE' && similarity != null && Number.isFinite(Number(policyOverrides?.faceThreshold))) {
+    const policyThreshold = Number(policyOverrides.faceThreshold);
+    threshold = policyThreshold;
+    const mismatchFloor = Number.isFinite(mismatch_threshold) ? Math.min(mismatch_threshold, policyThreshold) : 0.28;
+    mismatch_threshold = mismatchFloor;
+    if (similarity >= policyThreshold) {
+      comparison = 'MATCH';
+      outcome = 'VERIFIED';
+      reason_code = 'VERIFIED';
+      reason = 'Liveness and portrait comparison passed.';
+    } else if (similarity <= mismatchFloor) {
+      comparison = 'NO_MATCH';
+      outcome = 'FACE_MISMATCH';
+      reason_code = 'FACE_MISMATCH';
+      reason = `Similarity ${similarity.toFixed(4)} is below mismatch threshold (${mismatchFloor.toFixed(4)}).`;
+    } else {
+      comparison = 'INCONCLUSIVE';
+      outcome = 'MANUAL_REVIEW_REQUIRED';
+      reason_code = 'POLICY_THRESHOLD_NOT_MET';
+      reason = `Similarity ${similarity.toFixed(4)} is below configured face match policy threshold (${policyThreshold.toFixed(4)}).`;
+    }
+  }
+
   if (outcome === 'VERIFIED' || outcome === 'FACE_MISMATCH') {
     if (!validated || liveness !== 'LIVE' || similarity == null ||
         !(Number.isFinite(threshold) && Number.isFinite(mismatch_threshold) &&
@@ -159,8 +206,14 @@ export class FaceVerificationService {
           void aiClient.guided('cancel', entry).catch(() => {});
         } else {
           try {
-            const document = await storageService.getDecryptedBuffer(version);
-            report = decision(await aiClient.guided('finish', entry, document), entry);
+            const [document, policies] = await Promise.all([
+              storageService.getDecryptedBuffer(version),
+              policyService.getEffectivePolicies(),
+            ]);
+            report = decision(await aiClient.guided('finish', entry, document), entry, {
+              faceThreshold: options.threshold ?? policies.face_match_threshold.value,
+              strictnessConfig: policies.livenessConfig,
+            });
           } catch {
             report = unavailable();
             void aiClient.guided('cancel', entry).catch(() => {});

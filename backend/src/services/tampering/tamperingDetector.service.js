@@ -15,6 +15,7 @@ import {
   mergeSemanticTamperSignals,
 } from './semanticTampering.js';
 import { resolveTamperingOutcome } from './tamperingOutcome.js';
+import { policyService } from '../policy.service.js';
 import { AUDIT_ACTIONS, TAMPERING_CATEGORIES } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
 import logger from '../../utils/logger.js';
@@ -181,6 +182,12 @@ export class TamperingDetectorService {
         riskLevel,
       },
     });
+    const policies = await policyService.getEffectivePolicies();
+    const sensitivityThreshold = Number(policies.tampering_sensitivity?.value ?? 40);
+    if (tamperingDecision.outcome === 'GENUINE' && Math.round(overallTamperingScore * 100) >= sensitivityThreshold) {
+      tamperingDecision.outcome = 'SUSPICIOUS';
+      tamperingDecision.source = 'policy_tampering_sensitivity';
+    }
     // Keep the legacy boolean semantically strict. Review states have their own
     // outcome field and must not be rendered as a confirmed tampering finding.
     const hasTamperingDetected = tamperingDecision.outcome === 'TAMPERED';

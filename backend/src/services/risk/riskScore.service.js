@@ -8,6 +8,7 @@ import { documentVersionRepository } from '../../repositories/documentVersion.re
 import { documentRepository } from '../../repositories/document.repository.js';
 import { documentValidationService } from '../validation/documentValidation.service.js';
 import { resolveTamperingOutcome } from '../tampering/tamperingOutcome.js';
+import { policyService } from '../policy.service.js';
 import { auditService } from '../audit.service.js';
 import { AUDIT_ACTIONS, RISK_LEVELS } from '../../config/constants.js';
 import { AppError } from '../../errors/AppError.js';
@@ -71,7 +72,13 @@ export class RiskScoreService {
     const confirmedSemanticSignals = semanticSignals.filter((signal) => signal?.confirmed === true);
     const semanticRules = new Set(semanticSignals.map((signal) => signal.code).filter(Boolean));
     const isAlreadySemantic = (finding) => semanticRules.has(finding?.rule);
-    const tamperingOutcome = resolveTamperingOutcome(tampering).outcome;
+    let tamperingOutcome = resolveTamperingOutcome(tampering).outcome;
+    const policies = await policyService.getEffectivePolicies();
+    const tamperingSensitivity = Number(policies.tampering_sensitivity?.value ?? 40);
+    const rawTamperingPoints = Math.round(parseFloat(tampering?.overall_tampering_score || 0) * 100);
+    if (tamperingOutcome === 'GENUINE' && tampering && rawTamperingPoints >= tamperingSensitivity) {
+      tamperingOutcome = 'SUSPICIOUS';
+    }
 
     // 2. Run official standards & watchlist validation
     let validationResult = null;

@@ -1,6 +1,7 @@
 // src/middleware/auth.middleware.js
 import { JwtUtil } from '../utils/jwt.js';
 import { userRepository } from '../repositories/user.repository.js';
+import { policyService } from '../services/policy.service.js';
 import { AppError } from '../errors/AppError.js';
 
 export const requireAuth = async (req, res, next) => {
@@ -16,6 +17,26 @@ export const requireAuth = async (req, res, next) => {
     const user = await userRepository.findById(payload.userId);
     if (!user || user.status === 'SUSPENDED' || user.status === 'INACTIVE') {
       throw AppError.unauthorized('User account has been disabled or removed', 'AUTH_ACCOUNT_DISABLED');
+    }
+
+    // Enforce configured session inactivity timeout policy
+    const policies = await policyService.getEffectivePolicies();
+    const timeoutMinutes = Number(policies.session_inactivity_timeout?.value || 30);
+    const timeoutMs = timeoutMinutes * 60 * 1000;
+    const lastActivityAt = user.last_active_at
+      ? new Date(user.last_active_at).getTime()
+      : (payload.iat ? payload.iat * 1000 : Date.now());
+    const inactiveMs = Date.now() - lastActivityAt;
+
+    if (inactiveMs > timeoutMs) {
+      throw AppError.unauthorized(
+        `Session expired after ${timeoutMinutes} minutes of inactivity. Please sign in again.`,
+        'AUTH_SESSION_INACTIVE_TIMEOUT'
+      );
+    }
+
+    if (inactiveMs > 30_000) {
+      await userRepository.touchLastActive(user.id).catch(() => {});
     }
 
     const authz = await userRepository.getUserRolesAndPermissions(user.id);

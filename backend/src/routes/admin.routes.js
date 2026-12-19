@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { adminController } from '../controllers/admin.controller.js';
 import { reviewQueueController } from '../controllers/reviewQueue.controller.js';
+import { policyController } from '../controllers/policy.controller.js';
 import { requireAuth, requirePermission } from '../middleware/auth.middleware.js';
 import { resolveOrganization } from '../middleware/organization.middleware.js';
 import { validateBody } from '../middleware/validate.middleware.js';
@@ -52,5 +53,9 @@ router.post(
   validateBody(resolveReviewCaseSchema),
   reviewQueueController.resolveCase
 );
+
+// Security & Biometric Policy Governance
+router.get('/policies', requirePermission('policies:read'), policyController.getPolicies);
+router.put('/policies', requirePermission('policies:update'), policyController.updatePolicies);
 
 export default router;
