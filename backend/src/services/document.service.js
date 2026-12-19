@@ -253,7 +253,7 @@ export class DocumentService {
 
     await auditService.log({
       actorUserId,
-      action: AUDIT_ACTIONS.DOCUMENT_DOWNLOADED,
+      action: reqMeta.auditAction || AUDIT_ACTIONS.DOCUMENT_DOWNLOADED,
       resourceType: 'document',
       resourceId: id,
       ipAddress: reqMeta.ip,

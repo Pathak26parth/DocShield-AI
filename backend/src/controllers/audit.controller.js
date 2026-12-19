@@ -23,6 +23,30 @@ export class AuditController {
       next(error);
     }
   };
+
+  exportAuditLogs = async (req, res, next) => {
+    try {
+      const filters = {
+        actorUserId: req.query.actorUserId,
+        action: req.query.action,
+        resourceType: req.query.resourceType,
+        startDate: req.query.startDate,
+        endDate: req.query.endDate,
+        search: req.query.search,
+      };
+
+      const { csv } = await auditService.exportAuditLogsCsv(filters, req.user.userId, {
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="docshield-audit-log.csv"');
+      return res.status(200).send(csv);
+    } catch (error) {
+      next(error);
+    }
+  };
 }
 
 export const auditController = new AuditController();

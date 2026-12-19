@@ -1,5 +1,7 @@
 // src/controllers/document.controller.js
 import { documentService } from '../services/document.service.js';
+import { auditService } from '../services/audit.service.js';
+import { AUDIT_ACTIONS } from '../config/constants.js';
 import { ResponseUtil } from '../utils/response.js';
 import { AppError } from '../errors/AppError.js';
 
@@ -52,6 +54,19 @@ export const requireOwner = async (req, res, next) => {
 export const getDocumentById = async (req, res, next) => {
   try {
     const doc = req.ownedDocument;
+    await auditService.log({
+      actorUserId: req.user?.userId || null,
+      action: AUDIT_ACTIONS.DOCUMENT_VIEWED,
+      resourceType: 'document',
+      resourceId: doc.id,
+      ipAddress: req.ip,
+      userAgent: req.headers?.['user-agent'],
+      metadata: {
+        organizationId: req.organization?.id,
+        documentId: doc.id,
+        documentType: doc.document_type,
+      },
+    });
     return ResponseUtil.sendSuccess(res, { document: doc });
   } catch (error) {
     next(error);
@@ -131,7 +146,7 @@ export const previewDocument = async (req, res, next) => {
       req.organization.id,
       null,
       req.user.userId,
-      { ip: req.ip, userAgent: req.headers['user-agent'] }
+      { ip: req.ip, userAgent: req.headers['user-agent'], auditAction: AUDIT_ACTIONS.DOCUMENT_VIEWED }
     );
 
     const safeFilename = encodeURIComponent(filename.replace(/["\\]/g, ''));

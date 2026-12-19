@@ -2,6 +2,45 @@
 import crypto from 'crypto';
 import { db } from '../database/db.js';
 
+function buildFilterClause(filters = {}) {
+  const conditions = [];
+  const params = [];
+
+  if (filters.actorUserId) {
+    conditions.push('a.actor_user_id = ?');
+    params.push(filters.actorUserId);
+  }
+  if (filters.action) {
+    conditions.push('a.action = ?');
+    params.push(filters.action);
+  }
+  if (filters.resourceType) {
+    conditions.push('a.resource_type = ?');
+    params.push(filters.resourceType);
+  }
+  if (filters.startDate) {
+    conditions.push('a.created_at >= ?');
+    params.push(filters.startDate);
+  }
+  if (filters.endDate) {
+    const end = /^\d{4}-\d{2}-\d{2}$/.test(String(filters.endDate))
+      ? `${filters.endDate} 23:59:59`
+      : filters.endDate;
+    conditions.push('a.created_at <= ?');
+    params.push(end);
+  }
+  if (filters.search && filters.search.trim() !== '') {
+    conditions.push('(a.action LIKE ? OR a.resource_type LIKE ? OR u.name LIKE ? OR u.email LIKE ?)');
+    const term = `%${filters.search.trim()}%`;
+    params.push(term, term, term, term);
+  }
+
+  return {
+    whereClause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+    params,
+  };
+}
+
 export class AuditRepository {
   async insert(log) {
     const id = crypto.randomUUID();
@@ -27,36 +66,7 @@ export class AuditRepository {
 
   async list(page = 1, limit = 20, filters = {}) {
     const offset = (page - 1) * limit;
-    const conditions = [];
-    const params = [];
-
-    if (filters.actorUserId) {
-      conditions.push('a.actor_user_id = ?');
-      params.push(filters.actorUserId);
-    }
-    if (filters.action) {
-      conditions.push('a.action = ?');
-      params.push(filters.action);
-    }
-    if (filters.resourceType) {
-      conditions.push('a.resource_type = ?');
-      params.push(filters.resourceType);
-    }
-    if (filters.startDate) {
-      conditions.push('a.created_at >= ?');
-      params.push(filters.startDate);
-    }
-    if (filters.endDate) {
-      conditions.push('a.created_at <= ?');
-      params.push(filters.endDate);
-    }
-    if (filters.search && filters.search.trim() !== '') {
-      conditions.push('(a.action LIKE ? OR a.resource_type LIKE ? OR u.name LIKE ? OR u.email LIKE ?)');
-      const term = `%${filters.search.trim()}%`;
-      params.push(term, term, term, term);
-    }
-
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const { whereClause, params } = buildFilterClause(filters);
 
     const countSql = `
       SELECT COUNT(*) AS count
@@ -77,8 +87,7 @@ export class AuditRepository {
       ORDER BY a.created_at DESC
       LIMIT ? OFFSET ?;
     `;
-    const listParams = [...params, limit, offset];
-    const rows = await db.query(listSql, listParams);
+    const rows = await db.query(listSql, [...params, limit, offset]);
 
     const logs = rows.map((r) => ({
       ...r,
@@ -86,6 +95,25 @@ export class AuditRepository {
     }));
 
     return { logs, total };
+  }
+
+  async listAllForExport(filters = {}, maxRows = 5000) {
+    const { whereClause, params } = buildFilterClause(filters);
+    const sql = `
+      SELECT a.id, a.actor_user_id, a.action, a.resource_type, a.resource_id,
+             a.ip_address, a.user_agent, a.metadata, a.created_at,
+             u.name AS actor_name, u.email AS actor_email
+      FROM audit_logs a
+      LEFT JOIN users u ON a.actor_user_id = u.id
+      ${whereClause}
+      ORDER BY a.created_at DESC
+      LIMIT ?;
+    `;
+    const rows = await db.query(sql, [...params, maxRows]);
+    return rows.map((r) => ({
+      ...r,
+      metadata: typeof r.metadata === 'string' ? JSON.parse(r.metadata) : r.metadata,
+    }));
   }
 }
 
