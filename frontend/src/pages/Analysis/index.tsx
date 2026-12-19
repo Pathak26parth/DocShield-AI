@@ -265,10 +265,9 @@ export const AnalysisPage: React.FC = () => {
         indicators: tampering?.indicators || [],
         aiFindings: findings,
         mrzVerification: extraction?.extracted_fields?.mrzValidation?.value || 'N/A',
-        cryptographicProof: {
-          teeEnclaveSigner: 'Intel-SGX-DocShield-TEE-Core-0x7F',
-          merkleRoot: `0x${(selectedDoc?.checksum || 'a7f9b2c3').substring(0, 32)}`,
-          timestampUtc: new Date().toISOString(),
+        exportMetadata: {
+          checksumSha256: selectedDoc?.checksum || null,
+          exportedAtUtc: new Date().toISOString(),
         },
       };
 
@@ -370,7 +369,7 @@ export const AnalysisPage: React.FC = () => {
                   <span className="text-[10px] font-mono uppercase text-[var(--text-3)] font-bold">
                     Forensic Targets ({filteredDocuments.length}{filteredDocuments.length !== documents.length ? ` / ${documents.length}` : ''})
                   </span>
-                  <Badge variant="accent" size="sm">TEE Enclave</Badge>
+                  <Badge variant="accent" size="sm">Forensic Targets</Badge>
                 </div>
 
                 {/* Search Bar */}
@@ -1021,7 +1020,7 @@ export const AnalysisPage: React.FC = () => {
                         <Terminal className="w-4 h-4 text-[var(--accent)]" />
                         Raw Hexadecimal Byte Stream Offsets
                       </span>
-                      <Badge variant="accent" size="sm">TEE Binary Frame</Badge>
+                      <Badge variant="accent" size="sm">Byte Preview</Badge>
                     </div>
 
                     <div className="p-4 rounded-xl bg-black/95 border border-[var(--border)] text-[11px] space-y-1 text-emerald-400 overflow-x-auto leading-relaxed font-mono custom-scrollbar">
