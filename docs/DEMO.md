@@ -17,15 +17,25 @@ Use fictional identities and a disposable database. Use live scan results for ev
 4. **Vault** — Open the stored document and its version history. Repeat with a blurred copy. If a required value cannot be read, request a new capture. Treat any green default on an unfinished record as unreliable.
 5. **Reports** — Inspect the loaded records and export the summary. This view requests up to 100 documents. A per-document evidence and audit dossier answers a different question — what happened to one scan?
 
+### Officer workflow
+
+~~~mermaid
+flowchart LR
+    U[Upload] --> E[Extract fields] --> V[Validate] --> F[Forensics]
+    F -->|Eligible| C[Face check] --> S[Verdict]
+    F -->|Earlier check failed| S
+    S -->|Flag or request| R[Review]
+~~~
+
 ## Presentation outline
 
 | Slide | Main point | Visual to use |
 |---|---|---|
 | 1 · Problem | One changed field can alter an identity decision. | Enlarge the birth date and MRZ on a fictional passport. |
-| 2 · Capture | Document type determines which values to extract. | [Scanner screenshot](../README.md#website-screenshots) and the [five document families](IDENTITY_AND_WORKFLOWS.md#document-families). |
+| 2 · Capture | Document type determines which values to extract. | [Scanner screenshot](screenshots/04_screening_dashboard.png) and the [five document families](IDENTITY_AND_WORKFLOWS.md#document-families). |
 | 3 · Document checks | Compare independent representations of the same value. | Printed date beside its MRZ equivalent. |
 | 4 · Forensics | Inspect where detectors agree and what could explain a false alarm. | The [six forensic maps](FORENSICS.md#reading-the-evidence). |
-| 5 · Identity | Document validity, liveness and similarity answer different questions. | The [request sequence](../README.md#request-flow) and [face challenge](IDENTITY_AND_WORKFLOWS.md#presenter-verification). |
+| 5 · Identity | Document validity, liveness and similarity answer different questions. | The [request sequence](ARCHITECTURE.md#request-flow) and [face challenge](IDENTITY_AND_WORKFLOWS.md#presenter-verification). |
 | 6 · Decision | A poor capture needs another attempt. | The [worked low-quality example](IDENTITY_AND_WORKFLOWS.md#worked-case--unreadable-capture). |
 | 7 · Evidence | A single case and a collection of scans require different exports. | [Dossier anatomy](IDENTITY_AND_WORKFLOWS.md#evidence-dossier) and Reports view. |
 | 8 · Evaluation | Count missed edits, false alarms and inconclusive cases separately. | The [evaluation protocol](TESTING.md#evaluation-protocol) and measured results when available. |

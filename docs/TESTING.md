@@ -8,6 +8,10 @@ Reproduce checks, find detector regressions and plan evaluation with controlled 
 
 Run from the indicated directory. A passing unit suite alone cannot establish field accuracy.
 
+Before running the Python suite, activate the virtual environment in `AI/` and run `python -m pip install scikit-learn`. The [calibration tests](../AI/tests/test_provisional_calibration.py) import the [training code](../AI/image_tampering/tools/train_fusion.py), which needs this extra package.
+
+For the backend suite, start FastAPI and let the development server migrate and seed a disposable database. Keep FastAPI running while you test. Use UTC for both Node and the test database to reproduce the [audit date filter](../backend/tests/auditTrail.test.js). The test requests the current UTC date, which can differ from the database’s local date near midnight.
+
 | Directory | Command | Evidence |
 |---|---|---|
 | backend | npm test | [Registered Node suites](../backend/tests/run_all.js) |

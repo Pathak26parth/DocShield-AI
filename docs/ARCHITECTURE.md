@@ -2,18 +2,62 @@
 
 Trace requests across the three services and find the code responsible for each stage. [Back to README](../README.md)
 
-**Contents** · [System diagram](../README.md#system-architecture) · [Request flow](#request-flow) · [Document upload](#document-upload) · [Engineering decisions](#engineering-decisions) · [Repository map](#repository-map)
+**Contents** · [System diagram](#system-architecture) · [Request flow](#request-flow) · [Document upload](#document-upload) · [Engineering decisions](#engineering-decisions) · [Repository map](#repository-map)
 
 - [Frontend](../frontend/src/pages) provides Scanner, Analysis, Vault, Threats, Intelligence, Reports and administration. [API clients](../frontend/src/lib/api) define browser requests.
 - [Backend](../backend/src/services) manages sessions, memberships, document versions, audit events, validation and screening. [Routes](../backend/src/routes) define the HTTP interface.
 - [AI service](../AI/app.py) exposes Python analysis. See [document processing](../AI/document_detection), [forensics](../AI/image_tampering) and [face processing](../AI/face).
 - File versions carry SHA-256 digests. A digest identifies the uploaded bytes. It cannot establish whether someone edited the file before upload.
 
+## System architecture
+
+~~~mermaid
+flowchart LR
+  U[Officer] --> F[React + TypeScript] --> N[Express API]
+  N --> M[(MySQL)] & S[Encrypted document storage]
+  N --> A[FastAPI] --> O[OCR and field extraction]
+  A --> T[Image and PDF forensics] & B[Face checks]
+  N --> R[Validation and screening] --> M
+~~~
+
 ## Request flow
 
-Follow the [request sequence](../README.md#request-flow) through the [verification pipeline](../backend/src/services/verification/verificationPipeline.service.js). Detection, validation and tampering are separate stages. Forensics can still run after a validation issue. An eligible scan without face input can wait for camera capture.
+Follow the [verification pipeline](../backend/src/services/verification/verificationPipeline.service.js). Detection, validation and tampering are separate stages. Forensics can still run after a validation issue. An eligible scan without face input can wait for camera capture.
 
 The [Scanner](../frontend/src/pages/Scanner/index.tsx) initially requests the document stages with `skipFaceVerification` set. A successful document pass returns `awaiting_capture` without a final screening. After a guided attempt or a manual review request, the Scanner submits the saved face verification ID for screening.
+
+~~~mermaid
+sequenceDiagram
+    participant UI as Scanner
+    participant API as Express
+    participant DB as MySQL
+    participant AI as Python service
+    UI->>API: Upload file and selected type
+    API->>DB: Create document and version
+    API-->>UI: Document identifier
+    UI->>API: Verify document
+    API->>AI: Read text and identify document
+    AI-->>API: Fields and OCR observations
+    API->>API: Validate fields and local rules
+    API->>AI: Inspect image or PDF
+    AI-->>API: Findings and regions
+    alt Document checks pass
+        API-->>UI: Stage results, awaiting capture
+        alt Guided camera capture
+            UI->>API: Request challenge and submit samples
+            API->>AI: Check liveness and compare if eligible
+            AI-->>API: Biometric result
+        else Manual review
+            UI->>API: Request review without comparison
+        end
+        API-->>UI: Saved attempt ID
+        UI->>API: Run screening with attempt ID
+    else Earlier check failed
+        API->>API: Skip face check
+    end
+    API->>DB: Record screening evidence
+    API-->>UI: Screening verdict and reasons
+~~~
 
 ### Document upload
 

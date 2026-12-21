@@ -44,7 +44,9 @@ Use independent random `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values. Gene
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ~~~
 
-Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` for storage. Set `AI_SERVICE_URL` to `http://127.0.0.1:8000` and `FRONTEND_URL` to the Vite origin, normally `http://localhost:5173`. Keep credentials out of Git and screenshots.
+Leave `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` empty for the local walkthrough. The [storage service](../backend/src/services/storage.service.js) keeps the files in memory until Express restarts. Set all three values for persistent cloud uploads.
+
+Set `AI_SERVICE_URL` to `http://127.0.0.1:8000` and `FRONTEND_URL` to the Vite origin, normally `http://localhost:5173`. Keep credentials out of Git and screenshots.
 
 ~~~sh
 cd backend

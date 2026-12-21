@@ -92,7 +92,24 @@ Consider evidence from several detectors together with reliability and capture q
 
 **The central question is where the evidence agrees.** Imagine a passport whose entire page was compressed by a messaging app. The page also contains a tiny replacement digit. A page-wide compression score cannot tell an officer which digit to inspect. DocShield keeps local regions alongside document-wide signals so a reviewer can examine the physical location of a finding.
 
-The [pipeline entry point](../AI/image_tampering/forensic/pipeline.py) handles image and PDF inputs. Follow the [upload-to-explanation flowchart](../README.md#from-an-upload-to-an-explanation) when demonstrating these steps.
+### From an upload to an explanation
+
+The [pipeline entry point](../AI/image_tampering/forensic/pipeline.py) handles image and PDF inputs. The diagram follows both paths from upload to the regions an officer can inspect.
+
+~~~mermaid
+flowchart TB
+    F[Uploaded bytes] --> P{Input family}
+    P -->|Image| I[Decode original pixels]
+    P -->|PDF| D[Inspect structure and render pages] --> I
+    D --> H[File and page observations]
+    I --> W[Working image] & N[Eligible native resolution tiles]
+    W --> Q[Quality and recapture checks]
+    W --> R[Color spaces and residuals] --> A[Detector findings]
+    N --> A
+    A --> B[Map local boxes into page coordinates] --> C[Associate overlapping evidence]
+    H & C & Q --> E[Combine eligible evidence] --> S[Outcome and explanation]
+    C --> V[Regions for visual inspection]
+~~~
 
 ### 1. Preserve the page and inspect the detail
 
