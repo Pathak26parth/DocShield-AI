@@ -1,5 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 24" width="1120" height="24" fill="none">
   <defs>
+    <style>
+      @keyframes sweep {
+        from { transform: translateX(-80px); }
+        to   { transform: translateX(1200px); }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #beam { animation: sweep 4s linear infinite; }
+      }
+    </style>
     <linearGradient id="spectrum">
       <stop stop-color="#14b8a6" stop-opacity="0"/>
       <stop offset=".09" stop-color="#14b8a6"/>
@@ -16,6 +25,11 @@
       <stop offset=".22" stop-color="#cbfff5"/>
       <stop offset="1" stop-color="#54e9cf" stop-opacity="0"/>
     </radialGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#14b8a6"/>
+      <stop offset=".5" stop-color="#22d3ee" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
     <filter id="glow" x="0" y="0" width="1120" height="24" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
       <feGaussianBlur stdDeviation="5 3"/>
     </filter>
@@ -24,6 +38,9 @@
   <rect x="8" y="11" width="1104" height="2" fill="url(#spectrum)"/>
   <path d="M554 12l6-6 6 6-6 6z" fill="#103942" stroke="#2dd4bf" stroke-width="1.5"/>
   <path d="M558 12l2-2 2 2-2 2z" fill="#a7f3d0"/>
-  <ellipse cx="1002" cy="12" rx="70" ry="4" fill="url(#glint)"/>
-  <ellipse cx="1002" cy="12" rx="10" ry="1.5" fill="#fff"/>
+  <g id="beam" transform="translate(1002 0)">
+    <ellipse cy="12" rx="80" ry="9" fill="url(#halo)"/>
+    <ellipse cy="12" rx="70" ry="4" fill="url(#glint)"/>
+    <ellipse cy="12" rx="10" ry="1.5" fill="#fff"/>
+  </g>
 </svg>

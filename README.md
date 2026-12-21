@@ -159,9 +159,51 @@ To [evaluate a detector](docs/TESTING.md#evaluation-protocol), compare a clean f
 
 > **Use synthetic data and a disposable MySQL database.** Development startup runs migrations and seeds demo accounts.
 
-Install Node.js with npm and Python with `venv`. Create an empty MySQL database. The [local setup guide](docs/SETUP.md#local-setup) covers key generation, camera models, PowerShell commands and the [demo accounts](docs/SETUP.md#seed-accounts).
+Install Node.js with npm and Python with `venv`, then create an empty database in MySQL. Open **three terminals** in the folder containing `AI`, `backend` and `frontend`. Leave each service running while you start the next one.
 
-If `backend/.env` is missing, copy `backend/.env.example` to it. Configure these values before starting Express.
+### Terminal 1 · Start FastAPI
+
+Choose your platform. These commands create `backend/.env` only if it is missing, install the Python dependencies and start the analysis service.
+
+<details><summary><strong>Windows · PowerShell</strong></summary>
+
+~~~powershell
+if (-not (Test-Path .\backend\.env)) { Copy-Item .\backend\.env.example .\backend\.env }
+Set-Location .\AI
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+~~~
+
+</details>
+
+<details><summary><strong>Linux · Bash</strong></summary>
+
+~~~bash
+test -e backend/.env || cp backend/.env.example backend/.env
+cd AI && python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
+~~~
+
+</details>
+
+<details><summary><strong>macOS · Terminal (zsh)</strong></summary>
+
+~~~zsh
+test -e backend/.env || cp backend/.env.example backend/.env
+cd AI && python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
+~~~
+
+</details>
+
+Wait for the [readiness check](http://127.0.0.1:8000/ready) to return `{"ready":true}`. For live camera checks, follow the [biometric model setup](docs/SETUP.md#1-python-service).
+
+### Terminal 2 · Configure MySQL and start Express
+
+On all three platforms, edit `backend/.env` before starting Express. Follow the [key generation instructions](docs/SETUP.md#2-api-and-database) and keep the secrets out of Git.
 
 | Setting | Environment variables |
 |---|---|
@@ -170,20 +212,21 @@ If `backend/.env` is missing, copy `backend/.env.example` to it. Configure these
 | Cloudinary storage | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
 | Service URLs | `AI_SERVICE_URL=http://127.0.0.1:8000`, `FRONTEND_URL=http://localhost:5173` |
 
-On macOS or Linux, start FastAPI, Express and Vite in that order. Run each block from the repository root in a separate terminal.
+The remaining commands work in PowerShell, Bash and zsh. If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 
 ~~~sh
-cd AI && python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
+npm --prefix backend ci
+npm --prefix backend run migrate
+npm --prefix backend run dev
 ~~~
 
-~~~sh
-cd backend && npm ci && npm run migrate && npm run dev
-~~~
+### Terminal 3 · Start the web app
+
+Vite serves the browser interface. Once it starts, you can use one of the [demo accounts](docs/SETUP.md#seed-accounts) created by Express.
 
 ~~~sh
-cd frontend && npm ci && npm run dev
+npm --prefix frontend ci
+npm --prefix frontend run dev
 ~~~
 
 Open [DocShield](http://localhost:5173), sign in and select the demo organization. Start in **Scanner** with a clear fictional document, then open **Vault** to compare the extracted values with the original.
