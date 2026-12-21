@@ -11,7 +11,7 @@
 
 DocShield AI helps officers spot conflicting details and possible edits in identity documents. A guided camera check can also compare the person presenting the document with its portrait.
 
-The scanner supports [five document families](docs/IDENTITY_AND_WORKFLOWS.md#document-families) covering passports, visas, national IDs, driving licences and permits. Each has its own checks, so a visa’s serial number stays separate from the number of the passport it refers to.
+The scanner supports passports, visas, national IDs, driving licences and permits. For each scan, officers can inspect the original file, see which checks raised concerns and decide whether to request a clearer copy or a second opinion.
 
 ## The Problem
 
@@ -19,7 +19,7 @@ Suppose a passport shows **14 May** as the birth date, but the scanner reads **1
 
 ## Our Solution
 
-DocShield separates three questions. In the passport example, the officer compares the [printed and machine-readable values](docs/IDENTITY_AND_WORKFLOWS.md#printed-text-and-machine-readable-data) against the original image. If glare hides the digit, request a clearer scan. If both dates are legible and disagree, record the conflict for review.
+DocShield shows the extracted dates alongside the evidence behind each finding. An officer can check for a reading error, inspect the disputed digit and verify the presenter. Each step answers a different question.
 
 | Question | What an officer can inspect | Example |
 |---|---|---|
@@ -27,13 +27,15 @@ DocShield separates three questions. In the passport example, the officer compar
 | Does the image show signs of editing? | Local changes in texture, compression, text and boundaries | A rectangular region around the portrait differs from its surroundings. |
 | Does the presenter match the identity? | Face comparison, capture quality and liveness | A portrait resembles the presenter but the challenge is incomplete. |
 
-The [six investigation examples](docs/INVESTIGATION_EXAMPLES.md) show how to test a suspicion. For instance, a replaced portrait can leave a visible border, but so can genuine lamination. Comparing that border with a clean sample of the same document type helps an officer decide what to inspect next.
-
 <img src="docs/assets/divider.svg" width="100%" alt="">
 
-## Website Screenshots
+## Demo
 
-Follow the [officer walkthrough](docs/DEMO.md#demo) from **Scanner**, where a case starts, to **Threats**, where flagged scans appear. Open **Vault** to inspect one document and its versions. **Reports** summarizes the loaded records, while the **Review Queue** lets a supervisor record a decision on a specific case.
+Start with a fictional passport and follow the [officer walkthrough](docs/DEMO.md) through a single screening. In **Scanner**, choose Passport and upload a clear image. Open **Analysis** and compare the name, number and birth date with the page. Repeat with a blurred copy to see which details are still readable.
+
+If a scan raises a flag, open **Threats** to inspect it. In **Vault**, you can review the document’s versions and export an evidence PDF for the current version. **Reports** gives a wider view by summarizing up to 100 loaded documents.
+
+### Website Screenshots
 
 These screenshots were captured on 2026-12-19 with fictional data.
 
@@ -47,11 +49,86 @@ These screenshots were captured on 2026-12-19 with fictional data.
 
 <img src="docs/assets/divider.svg" width="100%" alt="">
 
-## System Architecture
+## Identity and workflows
 
-Three services share the work. The React and TypeScript interface displays the scan and its findings. The Express server checks who can access the document and coordinates the screening. The Python service uses FastAPI to receive requests, PaddleOCR or RapidOCR to read text, and OpenCV to examine images.
+The document type determines which fields DocShield checks. For example, a visa can show both its own serial number and the passport number it refers to. The [identity and workflows guide](docs/IDENTITY_AND_WORKFLOWS.md) explains how officers check each document family and who can resolve a flagged case.
 
-MySQL connects each document version to its results. The [architecture guide](docs/ARCHITECTURE.md#repository-map) maps these responsibilities to the folders in the repository.
+### How It Works
+
+1. **Read the document.** Optical character recognition (OCR) turns printed characters in an image or PDF into text. Compare the extracted name, number and dates with the original.
+2. **Check the details.** A passport includes check digits calculated from the encoded fields. DocShield repeats the calculation to spot possible reading errors. It searches only the organization’s **local watchlist**. Confirm a name match against other identifiers before acting on it.
+3. **Inspect possible edits.** Look at the highlighted areas beside the original. A change around one digit deserves a closer look, especially if the two dates disagree.
+4. **Check the presenter.** With consent, the presenter follows camera prompts such as blinking or turning their head. This liveness check helps establish that a person is present. An incomplete challenge can send the case to review without a face comparison.
+
+### Officer workflow
+
+~~~mermaid
+flowchart LR
+    U[Upload] --> E[Extract fields] --> V[Validate] --> F[Forensics]
+    F -->|Eligible| C[Face check] --> S[Verdict]
+    F -->|Earlier check failed| S
+    S -->|Flag or request| R[Review]
+~~~
+
+The system records **PASSED**, **REVIEW_REQUIRED** or **REJECTED**. An officer can also request manual review. In the **Review Queue**, a supervisor or admin can claim a case, approve it, reject it or request a retake. The reviewer must explain the decision, which stays alongside the system verdict.
+
+<img src="docs/assets/divider.svg" width="100%" alt="">
+
+## Forensics
+
+Forensic checks look for traces of editing in the file. The [forensics guide](docs/FORENSICS.md) shows how to read the maps that highlight unusual textures, repeated patterns and sharp edges. Compare each highlighted area with the original page. A messaging app can compress an entire image, while a change confined to one digit may warrant closer inspection.
+
+### From an upload to an explanation
+
+DocShield checks the whole page and, when the resolution allows, smaller areas at their original size. It maps those findings back onto the page so an officer can see where several checks agree. For PDFs, it also inspects the file structure for revisions. **PDF signature trust remains unverified.**
+
+~~~mermaid
+flowchart TB
+    F[Uploaded bytes] --> P{Input family}
+    P -->|Image| I[Decode original pixels]
+    P -->|PDF| D[Inspect structure and render pages] --> I
+    D --> H[File and page observations]
+    I --> W[Working image] & N[Eligible native resolution tiles]
+    W --> Q[Quality and recapture checks]
+    W --> R[Color spaces and residuals] --> A[Detector findings]
+    N --> A
+    A --> B[Map local boxes into page coordinates] --> C[Associate overlapping evidence]
+    H & C & Q --> E[Combine eligible evidence] --> S[Outcome and explanation]
+    C --> V[Regions for visual inspection]
+~~~
+
+The forensic outcome describes the file alone. **GENUINE** means the checks found no reason to flag it. **INCONCLUSIVE** means the evidence was unreliable. **SUSPICIOUS** flags a possible edit. Express can mark a file **TAMPERED** when it confirms a conflict in the document’s contents.
+
+The available calibration data comes from synthetic documents, so DocShield disables the model’s probability estimates. The **uncalibrated scores** can help prioritize cases for inspection. They cannot tell an officer the probability of fraud.
+
+<img src="docs/assets/divider.svg" width="100%" alt="">
+
+## Investigation examples
+
+A dark border around a portrait could come from a pasted photo or from genuine lamination. The [six investigation examples](docs/INVESTIGATION_EXAMPLES.md) show how to test both explanations by comparing the scan with a known clean sample under similar conditions.
+
+| What stands out | What to compare before deciding |
+|---|---|
+| The printed birth date and the encoded date disagree. | Read both dates on the original and inspect the disputed digit for glare or unusual spacing. |
+| A rectangle surrounds the portrait. | Compare all four edges with the frame on a clean document of the same type. |
+| Two stamps look identical. | Look for the same tiny flaws in both impressions. Printed logos can repeat by design. |
+| A solid patch covers a number. | Check whether a signature, stamp or printed box normally crosses the field. |
+| The file history shows an edit. | Export a clean copy through the same software and see which file details change automatically. |
+| A photo of a phone screen shows unusual patterns. | Compare it with a direct capture to see whether the pattern covers the entire page. |
+
+For the passport showing **14 May** and **19 May**, ask for a clearer image if glare hides the day. If the dates remain legible and still disagree, record both values for the reviewer.
+
+<img src="docs/assets/divider.svg" width="100%" alt="">
+
+## Architecture
+
+Three services work together on each scan. The [architecture guide](docs/ARCHITECTURE.md) traces an upload through the repository, from the file picker in `frontend/` to the server in `backend/` and the analysis tools in `AI/`.
+
+- **React and TypeScript** display the original document, extracted fields and findings so the officer can compare them side by side.
+- **Express** checks access, coordinates the analysis and applies the screening rules. It saves a record of each version and its results in MySQL.
+- **FastAPI** runs the Python analysis service. PaddleOCR or RapidOCR reads the text, OpenCV examines the image, and the face service handles eligible camera checks.
+
+### System Architecture
 
 ~~~mermaid
 flowchart LR
@@ -62,36 +139,20 @@ flowchart LR
   N --> R[Validation and screening] --> M
 ~~~
 
-### Data and privacy
-
-On upload, the server calculates a fingerprint of the original file, encrypts the file and records the [document version](docs/ARCHITECTURE.md#document-upload). A clearer replacement gets its own version so a reviewer can tell which image produced a finding. The fingerprint cannot tell whether someone edited the file before upload.
-
-Officers see their own scans. Supervisors, auditors and admins can read scans across their organization, with different [permissions](docs/IDENTITY_AND_WORKFLOWS.md#permission-matrix) for decisions and exports. A downloaded report can still contain personal details, so check the [sensitive data guidance](docs/DATA_AND_PRIVACY.md#handling-sensitive-data) before sharing it.
+The storage service sends the encrypted file to Cloudinary when configured. If the upload fails, Express can still create a database record while the file exists only in server memory. Restarting the server loses that temporary copy.
 
 <img src="docs/assets/divider.svg" width="100%" alt="">
 
-## How It Works
+## API
 
-### Officer workflow
+The application programming interface (API) lets Scanner upload a file and request checks on it. The [API reference](docs/API.md) lists the routes and permissions for each action. After sign-in, requests to Express include a bearer access token and the selected organization’s ID in `x-organization-id`.
 
-1. **Read the document.** Select a document type and upload an image or PDF. Optical character recognition (OCR) turns printed characters into text. Check the extracted name, number and dates against the original.
-2. **Check the details.** DocShield compares dates, uses check digits to catch reading errors and looks for matches on the [local watchlist](docs/IDENTITY_AND_WORKFLOWS.md#local-watchlist). A name match needs confirmation. The system has no live connection to external registries.
-3. **Inspect possible edits.** Compare the [forensic maps](docs/FORENSICS.md#how-to-inspect-the-maps) with the original. A messaging app can change the texture of an entire page when it compresses a photo. Several unusual patterns around just one digit deserve a closer look.
-4. **Check the presenter.** With consent, the person follows camera prompts such as blinking and turning their head. This [liveness check](docs/IDENTITY_AND_WORKFLOWS.md#presenter-verification) helps assess whether a live person is present. An incomplete challenge can send the case to review without a face comparison.
-
-~~~mermaid
-flowchart LR
-    U[Upload] --> E[Extract fields] --> V[Validate] --> F[Forensics]
-    F -->|Eligible| C[Face check] --> S[Verdict]
-    F -->|Earlier check failed| S
-    S -->|Flag or request| R[Review]
-~~~
-
-The screening verdict can be **PASSED**, **REVIEW_REQUIRED** or **REJECTED**. In the [review queue](docs/IDENTITY_AND_WORKFLOWS.md#review-queue-flow), a supervisor can approve, reject or request a retake and must explain why. The system keeps that decision beside its own verdict. The Vault’s [evidence PDF](docs/IDENTITY_AND_WORKFLOWS.md#evidence-dossier) summarizes the checks for the current version.
+1. **Upload.** Send `file`, `name` and `documentType` as multipart form data to `POST /api/v1/documents`. Use the returned document ID wherever `:id` appears below.
+2. **Verify.** Call `POST /api/v1/documents/:id/verify-pipeline` to read the fields, validate them and inspect the file. Image analysis can still run when a field check fails.
+3. **Finish screening.** If Scanner receives `awaiting_capture`, the document checks passed and the case still needs a camera attempt or manual review request. Scanner sends the saved attempt ID to `POST /api/v1/documents/:id/screening/run`.
+4. **Read the result.** Call `GET /api/v1/documents/:id/screening` to retrieve the stored verdict and reasons.
 
 ### Request flow
-
-Scanner sends the file to Express through the [document API](docs/API.md#document-operations), a set of requests for uploading and checking documents. The server returns a document ID so later requests refer to the same record. Image analysis can still run when a field check fails. If the document checks pass, screening waits for a camera attempt or a request for manual review.
 
 ~~~mermaid
 sequenceDiagram
@@ -126,42 +187,31 @@ sequenceDiagram
     API-->>UI: Screening verdict and reasons
 ~~~
 
-### From an upload to an explanation
+<img src="docs/assets/divider.svg" width="100%" alt="">
 
-DocShield examines the whole page and, when resolution allows, smaller areas at their original size. This helps a reviewer locate a single changed digit even if the entire page was compressed. For a PDF, the service also [examines the file structure](docs/FORENSICS.md#6-keep-pdf-structure-separate-from-rendered-appearance) for signs of revisions. It does not verify digital signature trust.
+## Data and privacy
 
-~~~mermaid
-flowchart TB
-    F[Uploaded bytes] --> P{Input family}
-    P -->|Image| I[Decode original pixels]
-    P -->|PDF| D[Inspect structure and render pages] --> I
-    D --> H[File and page observations]
-    I --> W[Working image] & N[Eligible native resolution tiles]
-    W --> Q[Quality and recapture checks]
-    W --> R[Color spaces and residuals] --> A[Detector findings]
-    N --> A
-    A --> B[Map local boxes into page coordinates] --> C[Associate overlapping evidence]
-    H & C & Q --> E[Combine eligible evidence] --> S[Outcome and explanation]
-    C --> V[Regions for visual inspection]
-~~~
+Before encrypting a file, the server calculates a fingerprint (SHA-256) of its contents. The fingerprint can identify a repeated upload. It cannot establish whether someone edited the document beforehand.
 
-The [four forensic outcomes](docs/FORENSICS.md#four-forensic-outcomes) describe the file alone. **INCONCLUSIVE** means the evidence is unreliable. **SUSPICIOUS** flags a possible edit, while **TAMPERED** requires stronger evidence. **GENUINE** means the check found no reason to flag the file. It cannot establish who issued or presented the document.
+The [data and privacy guide](docs/DATA_AND_PRIVACY.md) shows how MySQL links a document version to its checks and review history. When an officer adds a clearer scan as a new version, a reviewer can tell which image produced each finding.
 
-### Evaluation
+**Access depends on the user’s role and organization.** Officers see their own scans. Supervisors, auditors and admins can read scans across their organization. Auditors can inspect the review queue and export audit records, while supervisors and admins can resolve cases.
 
-The forensic scores are **uncalibrated**. The available [calibration data](docs/FORENSICS.md#why-the-model-probability-is-disabled) comes from synthetic documents. Scores can help prioritize cases for inspection, but they cannot tell an officer the probability of fraud.
-
-To [evaluate a detector](docs/TESTING.md#evaluation-protocol), compare a clean fictional passport with a copy that has one changed digit. Save both at the same image quality. Check whether the detector points to that digit, then count missed edits, false alarms and inconclusive results separately.
+Keep raw images, face captures, extracted text and access tokens out of logs. Check exported reports and screenshots for personal details before sharing them. Store the file encryption key separately from database backups and keep it available to read existing files.
 
 <img src="docs/assets/divider.svg" width="100%" alt="">
 
-## Quick Start
+## Setup
+
+Run the analysis service, API and web app in separate terminals so you can see which service needs attention if a scan fails. The [setup guide](docs/SETUP.md) includes key generation commands, camera model installation, demo accounts and troubleshooting. The Quick Start below covers Windows, Linux and macOS.
+
+### Quick Start
 
 > **Use synthetic data and a disposable MySQL database.** Development startup runs migrations and seeds demo accounts.
 
 Install Node.js with npm and Python with `venv`, then create an empty database in MySQL. Open **three terminals** in the folder containing `AI`, `backend` and `frontend`. Leave each service running while you start the next one.
 
-### Terminal 1 · Start FastAPI
+#### Terminal 1 · Start FastAPI
 
 Choose your platform. These commands create `backend/.env` only if it is missing, install the Python dependencies and start the analysis service.
 
@@ -199,11 +249,11 @@ cd AI && python3 -m venv .venv
 
 </details>
 
-Wait for the [readiness check](http://127.0.0.1:8000/ready) to return `{"ready":true}`. For live camera checks, follow the [biometric model setup](docs/SETUP.md#1-python-service).
+Wait for the [readiness check](http://127.0.0.1:8000/ready) to return `{"ready":true}`. Before using the camera, install the biometric models and check liveness readiness as described in the setup guide.
 
-### Terminal 2 · Configure MySQL and start Express
+#### Terminal 2 · Configure MySQL and start Express
 
-On all three platforms, edit `backend/.env` before starting Express. Follow the [key generation instructions](docs/SETUP.md#2-api-and-database) and keep the secrets out of Git.
+On all three platforms, edit `backend/.env` before starting Express. Use separate random values for the two token secrets and a dedicated 32-byte encryption key encoded as hexadecimal. Keep these values out of Git.
 
 | Setting | Environment variables |
 |---|---|
@@ -220,9 +270,9 @@ npm --prefix backend run migrate
 npm --prefix backend run dev
 ~~~
 
-### Terminal 3 · Start the web app
+#### Terminal 3 · Start the web app
 
-Vite serves the browser interface. Once it starts, you can use one of the [demo accounts](docs/SETUP.md#seed-accounts) created by Express.
+Vite serves the browser interface. Once it starts, you can use one of the demo accounts created by Express.
 
 ~~~sh
 npm --prefix frontend ci
@@ -233,9 +283,27 @@ Open [DocShield](http://localhost:5173), sign in and select the demo organizatio
 
 <img src="docs/assets/divider.svg" width="100%" alt="">
 
+## Testing
+
+If two supervisors try to claim the same case, the first claim should succeed and the second should report a conflict. An automated test checks that rule. The [testing guide](docs/TESTING.md) also shows how to repeat image checks on known samples so you can spot changes after an update.
+
+| Run from | Command | What it checks |
+|---|---|---|
+| `backend/` | `npm test` | Permissions, document validation, review decisions and screening rules |
+| `AI/` with its virtual environment active | `python -m pytest -q` | Text extraction, image and PDF analysis, and camera checks |
+| `frontend/` | `npm run build` | Whether the web app builds for production |
+
+### Evaluation
+
+To test a detector, make a copy of a fictional passport and change one digit. Save both images at the same quality. Check whether the detector highlights the changed digit and whether it also flags the clean original.
+
+Count missed edits, false alarms and inconclusive results separately. A passing test suite confirms the behaviors it covers. Measuring accuracy in real use requires separate trials with representative documents and capture conditions.
+
+<img src="docs/assets/divider.svg" width="100%" alt="">
+
 ![DocShield AI · Capture, checks, review and evidence](docs/assets/evidence-footer.svg)
 
 <p align="center">
   <strong>DocShield AI · P8 · AI-Based Fake Identity &amp; Document Screening</strong><br>
-  <a href="#docshield-ai">Back to top ↑</a> · <a href="#website-screenshots">Demo</a> · <a href="#system-architecture">Architecture</a> · <a href="#request-flow">API</a> · <a href="#evaluation">Evaluation</a>
+  <a href="#docshield-ai">Back to top ↑</a> · <a href="#demo">Demo</a> · <a href="#architecture">Architecture</a> · <a href="#api">API</a> · <a href="#testing">Evaluation</a>
 </p>
