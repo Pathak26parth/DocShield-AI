@@ -196,7 +196,7 @@ In the second terminal, install the backend dependencies and create the environm
 
 ~~~powershell
 cd backend
-npm ci
+npm install
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 node -e "for(let i=0;i<3;i++) console.log(require('crypto').randomBytes(32).toString('hex'))"
 ~~~
@@ -224,7 +224,7 @@ In the third terminal, run
 
 ~~~powershell
 cd frontend
-npm ci
+npm install
 npm run dev
 ~~~
 
